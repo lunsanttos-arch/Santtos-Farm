@@ -106,6 +106,8 @@ class Dashboard:
         from .fishui import FishPanel
         self.fish_panel = FishPanel(app, self, self.pages['Pesca'])
         self.build_addon_page(self.pages['Addon'])
+        for name in ('Preparar', 'Avançado'):
+            self.back_link(self.pages[name])
         self.build_home()
         self.go_home()
         app.root.bind('<F8>', lambda event: app.stop())
@@ -492,6 +494,16 @@ class Dashboard:
         self.home_note = app.label(page, '', 10, MUTED, wraplength=760, justify='left')
         self.home_note.pack(anchor='w', pady=(4, 0))
 
+    def back_link(self, page):
+        """Preparar e Avançado deixaram de ser abas: abrem de dentro do Farm e voltam por aqui."""
+        first = page.winfo_children()[0] if page.winfo_children() else None
+        link = tk.Label(page, text='←  Voltar para o Couro', font=(FONT, 10), fg=TEAL, bg=BG, cursor='hand2')
+        link.bind('<Button-1>', lambda e: self.show('Farm'))
+        if first is not None:
+            link.pack(anchor='w', pady=(0, 8), before=first)
+        else:
+            link.pack(anchor='w', pady=(0, 8))
+
     # ------------------------------------------------------------ aba Addon
     def build_addon_page(self, page):
         """Aba Addon (canto direito, vale para todos os farms): situação, instalar e testar no jogo."""
@@ -724,7 +736,7 @@ class Dashboard:
             self.refresh_addon()
         elif name == 'Addon':
             self.refresh_addon()
-        elif self.farm is None or name not in self.farm.tabs:
+        elif self.farm is None or (name not in self.farm.tabs and name not in self.farm.pages):
             # O app pediu uma aba de outro farm (ex.: o ciclo automático abre "Farm").
             owner = farm_for_tab(name)
             if owner is not None:
@@ -732,8 +744,10 @@ class Dashboard:
                 self.update_nav()
         self.page = name
         self.page_hosts[name].tkraise()
+        # Telas internas do farm (Preparar, Avançado) deixam a aba do farm acesa.
+        lit = self.farm.tabs[0] if self.farm is not None and name in self.farm.pages else name
         for title, label in self.nav_buttons.items():
-            active = title == name
+            active = title == lit
             label.configure(fg=TEXT if active else MUTED)
             self.nav_bars[title].configure(bg=PURPLE if active else BG)
         self.refresh()

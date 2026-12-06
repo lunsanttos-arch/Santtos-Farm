@@ -10,7 +10,7 @@ from prototype.farms import FARMS, COMING, by_key, farm_for_tab
 
 class FarmListTests(unittest.TestCase):
     def test_every_tab_belongs_to_one_farm(self):
-        tabs = [tab for farm in FARMS for tab in farm.tabs]
+        tabs = [tab for farm in FARMS for tab in farm.tabs+farm.pages]
         self.assertEqual(len(tabs), len(set(tabs)))
         for farm in FARMS:
             self.assertIn(farm.start, farm.tabs)
@@ -54,13 +54,17 @@ class MenuTests(unittest.TestCase):
         self.ui.show('Início')
         self.assertEqual(self.visible(), ['Início', 'Addon'])
         self.ui.choose(by_key('couro'))
-        self.assertEqual(self.visible(), ['Início', 'Farm', 'Preparar', 'Avançado', 'Addon'])
+        self.assertEqual(self.visible(), ['Início', 'Farm', 'Addon'])
         self.assertTrue(self.ui.footer_tiles.winfo_ismapped())
 
     def test_app_asking_for_a_tab_opens_its_farm(self):
         self.ui.show('Preparar')                       # ex.: botão "Capturar" do farm de couro
         self.assertEqual(self.ui.farm.key, 'couro')
-        self.assertIn('Preparar', self.visible())
+        self.assertEqual(self.ui.page, 'Preparar')
+        # Preparar não é mais aba: abre de dentro do Farm, que fica aceso na barra.
+        self.assertEqual(self.visible(), ['Início', 'Farm', 'Addon'])
+        from prototype.theme import PURPLE
+        self.assertEqual(self.ui.nav_bars['Farm'].cget('bg'), PURPLE)
 
     def test_addon_tab_keeps_the_open_farm_and_installs(self):
         import tempfile
@@ -83,7 +87,7 @@ class MenuTests(unittest.TestCase):
         self.ui.choose(by_key('couro'))
         with patch.object(self.app, 'busy', return_value=True), patch.object(self.app, 'notify') as notify:
             self.ui.show('Início')
-            self.assertEqual(self.visible(), ['Início', 'Farm', 'Preparar', 'Avançado', 'Addon'])
+            self.assertEqual(self.visible(), ['Início', 'Farm', 'Addon'])
             self.ui.choose(by_key('pesca'))
             notify.assert_called_once()
         self.assertEqual(self.ui.farm.key, 'couro')

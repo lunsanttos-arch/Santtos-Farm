@@ -16,6 +16,7 @@ class Farm:
     tabs: tuple              # abas que aparecem quando este farm está aberto
     start: str               # aba que abre primeiro
     label: str = ''          # texto embaixo do nome do app
+    pages: tuple = ()        # telas abertas por botões dentro do farm (não viram aba)
 
 
 FARMS = (
@@ -23,7 +24,7 @@ FARMS = (
          'Druida urso que mata, esfola e junta couro andando numa rota.',
          ('Rota com ponto seguro, fuga e comida', 'Esfola automática e venda no vendedor',
           'Manda o couro pelo correio para o seu outro personagem'),
-         ('Farm', 'Preparar', 'Avançado'), 'Farm'),
+         ('Farm',), 'Farm', pages=('Preparar', 'Avançado')),
     Farm('pesca', 'Pesca', '🎣',
          'Lança a linha, acha a SUA boia e puxa na hora da fisgada.',
          ('Funciona com boias de outros jogadores na água',
@@ -44,4 +45,4 @@ def by_key(key):
 
 def farm_for_tab(tab):
     """Farm dono de uma aba (para quando o app pede uma aba de outro farm)."""
-    return next((farm for farm in FARMS if tab in farm.tabs), None)
+    return next((farm for farm in FARMS if tab in farm.tabs or tab in farm.pages), None)

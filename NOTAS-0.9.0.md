@@ -81,3 +81,10 @@
 - Vendedor, banco e correio e Rendimento por mob ficam recolhidos embaixo; um clique abre.
 - A página caiu de ~1730 px para ~1130 px de rolagem e os textos ficaram mais curtos. Nenhuma opção foi removida.
 - Os 3 testes antigos do painel da rota (que já falhavam) foram corrigidos: 458 testes passando.
+
+
+## 0.9.4
+
+- Farm de couro com uma aba só (igual à Pesca). "Preparar" e "Avançado" saíram da barra de cima.
+- Para abrir: no cartão "1 Antes de começar" do Farm há os botões "Preparar (jogo e barras)" e "Teste sem rota e diagnóstico".
+- Nessas telas, "← Voltar para o Couro" no topo leva de volta ao Farm.

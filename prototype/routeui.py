@@ -242,8 +242,12 @@ class RoutePanel:
         prep.pack(fill='x', pady=(0, 12))
         ui.hint(prep, '• Forma de Urso, perto da rota e sem alvo.\n'
                       '• Andar para frente (W) e virar (A / D) em teclas simples; Saque automático e Click to Move ligados.\n'
-                      '• Barras de vida e alvo marcadas na aba Preparar (uma vez por PC).\n'
+                      '• Barras de vida e alvo marcadas em Preparar (uma vez por PC).\n'
                       '• F8 para tudo e solta as teclas.')
+        tools = tk.Frame(prep, bg=PANEL)
+        tools.pack(fill='x', pady=(8, 0))
+        app.button(tools, '⚙  Preparar (jogo e barras)', lambda: ui.show('Preparar')).pack(side='left')
+        app.button(tools, 'Teste sem rota e diagnóstico', lambda: ui.show('Avançado')).pack(side='left', padx=8)
 
         rec = ui.card(page, '2  Rota')
         rec.pack(fill='x', pady=(0, 12))
