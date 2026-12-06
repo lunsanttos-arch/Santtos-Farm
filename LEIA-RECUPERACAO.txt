@@ -9,7 +9,4 @@ Como usar:
 2. Abra o "SanTTos Farm.exe". Na primeira vez ele instala o Python e as bibliotecas.
 3. Aba Addon > Instalar/Atualizar addon (escolha o Wow.exe se pedir) e /reload no WoW.
 
-O que NAO estava na copia e precisa refazer:
-- A rota gravada (data/rotas/rota-1.json): grave a rota de novo na aba Farm.
-- Os guias GUIA-DRUIDA-INICIANTE.md e GUIA-URSO-MACRO.md, DEMONSTRACAO.bat e LICENSE.
-- Estatisticas antigas e logs (nao fazem falta para funcionar).
+A copia esta completa: inclui a rota gravada (data/rotas/rota-1.json) e os guias.
