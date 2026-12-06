@@ -234,17 +234,29 @@ class RoutePanel:
         app.root.after(400, self.poll)
 
     def build(self, page):
+        """Mesmo formato da aba Pesca: 4 passos curtos; o que é raro fica recolhido embaixo."""
         app, ui = self.app, self.ui
-        app.label(page, 'Farm: anda pela rota, luta, saqueia, esfola e segue', 19, bold=True).pack(anchor='w', pady=(0, 10))
-        rec = ui.card(page, '1  Gravar a rota')
+        app.label(page, 'Couro: anda pela rota, luta, esfola e segue', 19, bold=True).pack(anchor='w', pady=(0, 10))
+
+        prep = ui.card(page, '1  Antes de começar (no WoW)')
+        prep.pack(fill='x', pady=(0, 12))
+        ui.hint(prep, '• Forma de Urso, perto da rota e sem alvo.\n'
+                      '• Andar para frente (W) e virar (A / D) em teclas simples; Saque automático e Click to Move ligados.\n'
+                      '• Barras de vida e alvo marcadas na aba Preparar (uma vez por PC).\n'
+                      '• F8 para tudo e solta as teclas.')
+
+        rec = ui.card(page, '2  Rota')
         rec.pack(fill='x', pady=(0, 12))
-        ui.hint(rec, 'Com o WoW na frente, ande pelo caminho do farm. O app grava um ponto a cada 8 jardas. '
-                     'Termine perto do início para a rota fechar em círculo. Marque o ponto seguro num lugar sem mobs.')
         row = tk.Frame(rec, bg=PANEL)
-        row.pack(fill='x', pady=6)
-        ui.field(row, 'Nome da rota', self.name, 16)
+        row.pack(fill='x')
+        group = tk.Frame(row, bg=PANEL)
+        group.pack(side='left', padx=(0, 22))
+        app.label(group, 'Rota para farmar', 10, MUTED).pack(anchor='w')
+        self.route_choice = ttk.Combobox(group, textvariable=self.vars['route'], state='readonly', width=24)
+        self.route_choice.pack(anchor='w', pady=(6, 0))
+        ui.field(row, 'Nome da rota nova', self.name, 16)
         buttons = tk.Frame(rec, bg=PANEL)
-        buttons.pack(fill='x', pady=(4, 0))
+        buttons.pack(fill='x', pady=(12, 0))
         self.rec_button = app.button(buttons, '●  Gravar', self.toggle_recording, True)
         self.rec_button.pack(side='left')
         app.button(buttons, '⚑  Ponto seguro aqui', self.mark_safe).pack(side='left', padx=8)
@@ -252,90 +264,114 @@ class RoutePanel:
         app.button(buttons, 'Descartar', self.discard).pack(side='left', padx=8)
         self.status = app.label(rec, self.status_text, 10, TEAL, wraplength=760, justify='left', anchor='w')
         self.status.pack(anchor='w', fill='x', pady=(8, 0))
+        ui.hint(rec, 'Gravar: ande pelo caminho com o WoW na frente e termine perto do início. '
+                     'Marque o ponto seguro num lugar sem mobs.')
 
-        shop = ui.card(page, 'Vendedor e banco  (opcional: quando a bolsa encher)')
-        shop.pack(fill='x', pady=(0, 12))
-        ui.hint(shop, '1) No WoW, selecione o vendedor e digite /stf vendedor; selecione o banqueiro e digite /stf banco '
-                      '(o addon cria os atalhos). 2) Escolha a rota em "Rota salva", fique no ponto seguro, clique em '
-                      'Gravar caminho, ande até o NPC e clique em "aqui". O banco pode ser em outra zona (ex.: Orgrimmar). '
-                      'Vende: cinzas, armas/armaduras brancas e bens de troca brancos sem uso (carne, partes). Guarda no '
-                      'banco: couro, peles e tecido. Nunca vende couro, tecido, comida, poção, itens de missão ou verdes.')
+        cfg = ui.card(page, '3  Ajustes')
+        cfg.pack(fill='x', pady=(0, 12))
+        row = tk.Frame(cfg, bg=PANEL)
+        row.pack(fill='x')
+        ui.field(row, 'Sessão (horas)', self.vars['max_hours'], 5)
+        ui.field(row, 'Mobs até N níveis acima', self.vars['level_above'], 4)
+        ui.field(row, 'Fugir abaixo (%)', self.vars['flee_below'], 4)
+        ui.field(row, 'Descansar abaixo (%)', self.vars['rest_below'], 4)
+        ui.field(row, 'até (%)', self.vars['rest_until'], 4)
+        row = tk.Frame(cfg, bg=PANEL)
+        row.pack(fill='x', pady=(10, 0))
+        ui.field(row, 'Tecla da poção', self.vars['potion_key'], 5)
+        ui.field(row, 'Poção abaixo (%)', self.vars['potion_below'], 4)
+        ui.field(row, 'Tecla da cura', self.vars['heal_key'], 5)
+        ui.field(row, 'Tecla da comida', self.vars['food_key'], 5)
+        self.checks(cfg, (('Atacar mobs amarelos (neutros)', 'attack_neutral'),
+                          ('Ignorar elites e chefes', 'skip_elites'),
+                          ('Só mobs com couro já aprendido', 'require_known_skin'),
+                          ('Fugir para o ponto seguro com vida baixa', 'flee_enabled')))
+        ui.hint(cfg, 'Deixe em branco a tecla que não usar. Abaixo de 25% de vida o app sempre para.')
+
+        run = ui.card(page, '4  Farmar')
+        run.pack(fill='x', pady=(0, 12))
+        actions = tk.Frame(run, bg=PANEL)
+        actions.pack(fill='x')
+        self.start_button = app.button(actions, '▶  Iniciar rota em 5 s', self.start, True)
+        try:
+            self.start_button.configure(font=('Segoe UI Semibold', 12), pady=10, padx=20)
+        except tk.TclError:
+            pass
+        self.start_button.pack(side='left')
+        errands = tk.Frame(run, bg=PANEL)
+        errands.pack(fill='x', pady=(12, 0))
+        app.label(errands, 'Ir agora:', 10, MUTED).pack(side='left', padx=(0, 8))
+        for kind, label in (('safe', '🛡  Ponto seguro'), ('vendor', '🛒  Vendedor'), ('mail', '📬  Correio'),
+                            ('bank', '🏦  Banco')):
+            app.button(errands, label, lambda k=kind: self.start(errand=k)).pack(side='left', padx=(0, 6))
+        ui.hint(run, 'Na primeira vez o personagem anda uns 4 s para calibrar a direção.')
+
+        # Recolhidos: usados de vez em quando.
+        shop = self.fold(page, 'Vendedor, banco e correio')
+        self.checks(shop, (('Ir ao vendedor quando a bolsa encher', 'use_vendor'),
+                           ('Mandar couro e tecido pelo correio', 'use_mail'),
+                           ('Guardar couro e tecido no banco', 'use_bank'),
+                           ('Passar no vendedor no fim da sessão', 'sell_at_end'),
+                           ('Fabricar Light Leather no vendedor', 'use_craft')))
+        row = tk.Frame(shop, bg=PANEL)
+        row.pack(fill='x', pady=(10, 0))
+        ui.field(row, 'Ir vender quando sobrarem (espaços)', self.vars['sell_below'], 4)
         self.service_buttons = {}
         for kind, label, icon in (('vendor', 'vendedor', '🛒'), ('mail', 'correio', '📬'), ('bank', 'banco', '🏦')):
             buttons = tk.Frame(shop, bg=PANEL)
-            buttons.pack(fill='x', pady=(6, 0))
+            buttons.pack(fill='x', pady=(8, 0))
             self.service_buttons[kind] = app.button(buttons, f'●  Gravar caminho até o {label}',
                                                     lambda k=kind: self.toggle_service_recording(k))
             self.service_buttons[kind].pack(side='left')
             app.button(buttons, f'{icon}  {label.capitalize()} aqui', lambda k=kind: self.mark_service(k)).pack(side='left', padx=8)
             app.button(buttons, f'Remover {label}', lambda k=kind: self.remove_service(k)).pack(side='left')
         self.vendor_button = self.service_buttons['vendor']
-        self.check(shop, 'Ir ao vendedor quando a bolsa encher (sem vendedor/banco: volta ao ponto seguro e para)', 'use_vendor')
-        self.check(shop, 'Mandar couro e tecido pelo correio (no WoW: /stf correio Nome Sobrenome)', 'use_mail')
-        self.check(shop, 'Ir ao banco guardar couro e tecido depois de vender', 'use_bank')
-        self.check(shop, 'No fim da sessão, passar no vendedor antes de parar', 'sell_at_end')
-        self.check(shop, 'No vendedor, fabricar Light Leather com Ruined Leather Scraps (Couraria; no WoW: /stf couro)',
-                   'use_craft')
-        row = tk.Frame(shop, bg=PANEL)
-        row.pack(fill='x', pady=(4, 0))
-        ui.field(row, 'Ir vender quando sobrarem (espaços)', self.vars['sell_below'], 4)
+        ui.hint(shop, 'No WoW: selecione o NPC e digite /stf vendedor, /stf banco ou /stf correio Nome Sobrenome '
+                      '(o addon cria os atalhos). Depois, do ponto seguro, clique em Gravar caminho, ande até o NPC '
+                      'e clique em "aqui". Nunca vende couro, tecido, comida, poção, itens de missão ou verdes.')
 
-        surv = ui.card(page, '2  Sobrevivência')
-        surv.pack(fill='x', pady=(0, 12))
-        row = tk.Frame(surv, bg=PANEL)
-        row.pack(fill='x')
-        ui.field(row, 'Tecla da poção', self.vars['potion_key'], 5)
-        ui.field(row, 'Poção abaixo (%)', self.vars['potion_below'], 5)
-        ui.field(row, 'Fugir abaixo (%)', self.vars['flee_below'], 5)
-        row = tk.Frame(surv, bg=PANEL)
-        row.pack(fill='x', pady=(10, 0))
-        ui.field(row, 'Tecla da cura', self.vars['heal_key'], 5)
-        ui.field(row, 'Tecla da comida', self.vars['food_key'], 5)
-        ui.field(row, 'Descansar abaixo (%)', self.vars['rest_below'], 5)
-        ui.field(row, 'Descansar até (%)', self.vars['rest_until'], 5)
-        self.check(surv, 'Fugir para o ponto seguro quando a vida ficar baixa', 'flee_enabled')
-        ui.hint(surv, 'Cura: uma macro que sai da forma e cura (opcional). Comida: deixe a comida numa tecla da barra. '
-                      'Deixe em branco o que não usar. Abaixo de 25% de vida o app sempre para por segurança.')
-
-        run = ui.card(page, '3  Rodar a rota')
-        run.pack(fill='x', pady=(0, 12))
-        row = tk.Frame(run, bg=PANEL)
-        row.pack(fill='x')
-        group = tk.Frame(row, bg=PANEL)
-        group.pack(side='left', padx=(0, 22))
-        app.label(group, 'Rota salva', 10, MUTED).pack(anchor='w')
-        self.route_choice = ttk.Combobox(group, textvariable=self.vars['route'], state='readonly', width=24)
-        self.route_choice.pack(anchor='w', pady=(6, 0))
-        ui.field(row, 'Sessão (horas)', self.vars['max_hours'], 5)
-        ui.field(row, 'Mobs até N níveis acima', self.vars['level_above'], 4)
-        self.check(run, 'Atacar mobs amarelos (neutros)', 'attack_neutral')
-        self.check(run, 'Só atacar mobs com couro já aprendido (feras novas são testadas uma vez)', 'require_known_skin')
-        self.check(run, 'Ignorar elites e chefes', 'skip_elites')
-        actions = tk.Frame(run, bg=PANEL)
-        actions.pack(fill='x', pady=(10, 0))
-        self.start_button = app.button(actions, '▶  Iniciar rota em 5 s', self.start, True)
-        self.start_button.configure(font=('Segoe UI Semibold', 12), pady=10, padx=20)
-        self.start_button.pack(side='left')
-        errands = tk.Frame(run, bg=PANEL)
-        errands.pack(fill='x', pady=(8, 0))
-        app.label(errands, 'Ir agora (faz o serviço e para lá):', 10, MUTED).pack(side='left', padx=(0, 8))
-        for kind, label in (('safe', '🛡  Ponto seguro'), ('vendor', '🛒  Vendedor'), ('mail', '📬  Correio'),
-                            ('bank', '🏦  Banco')):
-            app.button(errands, label, lambda k=kind: self.start(errand=k)).pack(side='left', padx=(0, 6))
-        ui.hint(run, 'Antes: Forma de Urso, perto da rota, sem alvo. Na primeira vez o personagem anda uns 4 s '
-                     'para calibrar a direção. Precisa de Andar para frente (W), Virar à esquerda (A) e à direita (D) '
-                     'com teclas simples, e do addon 0.7.0. F8 para tudo e solta as teclas.')
-
-        yld = ui.card(page, 'Rendimento por mob')
-        yld.pack(fill='x', pady=(0, 12))
-        ui.hint(yld, 'O addon anota o que cada tipo de mob entregou no saque e na esfola. O relatório usa os dados '
-                     'salvos pelo WoW ao sair ou ao digitar /reload. Preços opcionais em data/precos.json (em cobre).')
+        yld = self.fold(page, 'Rendimento por mob')
         buttons = tk.Frame(yld, bg=PANEL)
-        buttons.pack(fill='x', pady=(4, 0))
+        buttons.pack(fill='x')
         app.button(buttons, 'Ver o que cada mob rende', self.show_yields).pack(side='left')
         app.button(buttons, '💰  Rentabilidade por dia', self.show_profit).pack(side='left', padx=8)
         app.button(buttons, 'Preços dos itens', self.edit_prices).pack(side='left')
+        ui.hint(yld, 'Usa o que o addon anotou no saque e na esfola (salvo pelo WoW ao sair ou no /reload).')
         self.refresh_routes()
+
+    def fold(self, page, title, opened=False):
+        """Seção recolhível: só o título aparece; um clique abre ou fecha."""
+        box = tk.Frame(page, bg=PANEL, padx=18, pady=12, highlightthickness=1,
+                       highlightbackground=BORDER, highlightcolor=BORDER)
+        box.pack(fill='x', pady=(0, 12))
+        head = tk.Label(box, text='', font=('Segoe UI Semibold', 12), fg=TEXT, bg=PANEL, cursor='hand2', anchor='w')
+        head.pack(fill='x')
+        body = tk.Frame(box, bg=PANEL)
+
+        def show(open_):
+            head.configure(text=('▾  ' if open_ else '▸  ') + title)
+            if open_:
+                body.pack(fill='x', pady=(10, 0))
+            else:
+                body.pack_forget()
+            box.opened = open_
+        head.bind('<Button-1>', lambda e: show(not box.opened))
+        show(opened)
+        self.folds = getattr(self, 'folds', {})
+        self.folds[title] = (box, body, show)
+        return body
+
+    def checks(self, parent, items):
+        """Opções em duas colunas (mais compacto que uma por linha)."""
+        grid = tk.Frame(parent, bg=PANEL)
+        grid.pack(fill='x', pady=(10, 0))
+        grid.grid_columnconfigure(0, weight=1, uniform='checks')
+        grid.grid_columnconfigure(1, weight=1, uniform='checks')
+        for index, (text, key) in enumerate(items):
+            box = tk.Checkbutton(grid, text=text, variable=self.vars[key], bg=PANEL, fg=TEXT, selectcolor=BG,
+                                 activebackground=PANEL, activeforeground=TEXT, font=(FONT, 10), anchor='w')
+            box.grid(row=index//2, column=index % 2, sticky='w', pady=3)
+        return grid
 
     def check(self, parent, text, key):
         box = tk.Checkbutton(parent, text=text, variable=self.vars[key], bg=PANEL, fg=TEXT, selectcolor=BG,

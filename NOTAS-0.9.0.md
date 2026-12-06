@@ -74,3 +74,10 @@
 - Addon 0.7.17: desliga o "Clique para mover" (CVar autoInteract) quando a Pesca começa e religa 20 s depois
   da última pesca. Quem já pescava com ele desligado continua igual. Sobrevive a /reload no meio da pesca.
 - App: se o personagem começar a andar até 2 s depois de um clique, toca a tecla de andar para trás para parar.
+
+## 0.9.3 — Aba do farm de couro no formato da Pesca
+- Quatro passos curtos: 1 Antes de começar, 2 Rota (escolher, gravar e ponto seguro juntos), 3 Ajustes
+  (campos em grade e opções em duas colunas) e 4 Farmar (botão grande e "Ir agora").
+- Vendedor, banco e correio e Rendimento por mob ficam recolhidos embaixo; um clique abre.
+- A página caiu de ~1730 px para ~1130 px de rolagem e os textos ficaram mais curtos. Nenhuma opção foi removida.
+- Os 3 testes antigos do painel da rota (que já falhavam) foram corrigidos: 458 testes passando.

@@ -164,8 +164,8 @@ class PanelVendorTests(unittest.TestCase):
             data = Path(tmp)
             route().save(data)
             notes = []
-            app = SimpleNamespace(data=data, profile={}, root=W(), label=lambda *a, **k: W(),
-                                  button=lambda *a, **k: W(), notify=notes.append, reason=W(),
+            app = SimpleNamespace(data=data, profile={}, root=W(), label=lambda *a, **k: routeui.tk.Label(),
+                                  button=lambda *a, **k: routeui.tk.Button(), notify=notes.append, reason=routeui.tk.Label(),
                                   busy=lambda: False)
             ui = SimpleNamespace(card=lambda *a, **k: W(), hint=lambda *a, **k: None, field=lambda *a, **k: None)
             with patch.object(routeui.ttk, 'Combobox', Combo):
@@ -348,8 +348,8 @@ class BankTripTests(unittest.TestCase):
             data = Path(tmp)
             route().save(data)
             notes = []
-            app = SimpleNamespace(data=data, profile={}, root=W(), label=lambda *a, **k: W(),
-                                  button=lambda *a, **k: W(), notify=notes.append, reason=W(), busy=lambda: False)
+            app = SimpleNamespace(data=data, profile={}, root=W(), label=lambda *a, **k: routeui.tk.Label(),
+                                  button=lambda *a, **k: routeui.tk.Button(), notify=notes.append, reason=routeui.tk.Label(), busy=lambda: False)
             ui = SimpleNamespace(card=lambda *a, **k: W(), hint=lambda *a, **k: None, field=lambda *a, **k: None)
             with patch.object(routeui.ttk, 'Combobox', Combo):
                 panel = routeui.RoutePanel(app, ui, W())
@@ -540,8 +540,8 @@ class KeepServicesTests(unittest.TestCase):
             saved = mail_route()
             saved.name = 't'
             saved.save(data)
-            app = SimpleNamespace(data=data, profile={}, root=W(), label=lambda *a, **k: W(),
-                                  button=lambda *a, **k: W(), notify=lambda m: None, reason=W(), busy=lambda: False)
+            app = SimpleNamespace(data=data, profile={}, root=W(), label=lambda *a, **k: routeui.tk.Label(),
+                                  button=lambda *a, **k: routeui.tk.Button(), notify=lambda m: None, reason=routeui.tk.Label(), busy=lambda: False)
             ui = SimpleNamespace(card=lambda *a, **k: W(), hint=lambda *a, **k: None, field=lambda *a, **k: None)
             with patch.object(routeui.ttk, 'Combobox', Combo):
                 panel = routeui.RoutePanel(app, ui, W())
