@@ -1,0 +1,624 @@
+"""Executa o Lua real do addon em Lua 5.3, com APIs do WoW substituídas.
+
+Não emula cliente, entrada protegida, interface nem secrets reais do WoW.
+"""
+import ctypes
+import ctypes.util
+from pathlib import Path
+import unittest
+
+ADDON = Path(__file__).resolve().parents[1]/'addon'/'SanTTosFarmTelemetry'/'Telemetry.lua'
+STUB = r'''
+frames={}; textures={}; now=10; rank=1; dead=true; level=3
+guid='Creature-0-1-2-3-3124-0000001234'; mouseGuid=nil
+secret={}; secretGUID=false; secretCombat=false
+function issecretvalue(v) return v == secret end
+function GetTime() return now end
+UIParent={GetEffectiveScale=function() return .8 end}
+SlashCmdList={}
+function CreateFrame()
+    local f={scripts={}}
+    function f:SetPoint() end; function f:SetSize() end; function f:SetFrameStrata() end
+    function f:EnableMouse() end; function f:SetScale(v) self.scale=v end
+    function f:Hide() end; function f:Show() end; function f:RegisterEvent() end
+    function f:SetScript(k,v) self.scripts[k]=v end
+    function f:CreateTexture()
+        local t={}
+        function t:SetPoint() end; function t:SetSize() end
+        function t:SetColorTexture(r,g,b) self.value=math.floor(r*255+.5)*65536+math.floor(g*255+.5)*256+math.floor(b*255+.5) end
+        table.insert(textures,t); return t
+    end
+    table.insert(frames,f); return f
+end
+function UnitGUID(u) if secretGUID then return secret end; if u=='mouseover' then return mouseGuid end; return guid end
+function UnitIsDeadOrGhost(u) if u=='mouseover' then return mouseGuid~=nil end; return dead end
+function UnitExists() return guid~=nil end
+function UnitCanAttack() return true end
+function UnitIsPlayer() return false end
+function UnitAffectingCombat() if secretCombat then return secret end; return false end
+function UnitLevel(u) if u=='player' then return 5 end; return level end
+function UnitReaction() return 4 end
+function GetUnitSpeed() return 0 end
+function GetProfessions() return nil,nil,3 end
+function GetProfessionInfo(i) assert(i==3); return 'Esfolamento',nil,rank,75,nil,nil,393 end
+function GetBindingKey(action) return ({INTERACTTARGET='F',TARGETNEARESTENEMY='TAB',TARGETLASTTARGET='G',MOVEBACKWARD='S'})[action] end
+function GetCVar() return '1' end
+function GetActionInfo() return 'spell',686 end
+C_Container={GetContainerNumFreeSlots=function() return 4 end}
+C_Spell={GetSpellName=function(id) if id==8613 or id==8617 or id==8618 or id==10768 then return 'Esfolamento' end; return 'Seta Sombria' end,
+    IsSpellInRange=function() return false end}
+function event(name,...) frames[1].scripts.OnEvent(frames[1],name,...) end
+function update() now=now+.11; frames[1].scripts.OnUpdate(frames[1],.11) end
+function half(i)
+    local value=textures[37+i].value
+    return math.floor(math.floor(value/65536)/17+.5)*256
+        +math.floor((math.floor(value/256)%256)/17+.5)*16+math.floor((value%256)/17+.5)
+end
+function cell(i) return half(i*2)*4096+half(i*2+1) end
+'''
+
+
+class LuaRuntime:
+    def __init__(self):
+        name = ctypes.util.find_library('lua5.3') or ctypes.util.find_library('texlua53')
+        if not name:
+            raise unittest.SkipTest('Lua 5.3 compartilhado não disponível neste ambiente.')
+        self.lib = ctypes.CDLL(name)
+        self.lib.luaL_newstate.restype = ctypes.c_void_p
+        self.lib.luaL_openlibs.argtypes = [ctypes.c_void_p]
+        self.lib.luaL_loadbufferx.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_char_p]
+        self.lib.lua_pcallk.argtypes = [ctypes.c_void_p,ctypes.c_int,ctypes.c_int,ctypes.c_int,ctypes.c_ssize_t,ctypes.c_void_p]
+        self.lib.lua_tolstring.argtypes = [ctypes.c_void_p,ctypes.c_int,ctypes.c_void_p]
+        self.lib.lua_tolstring.restype = ctypes.c_char_p
+        self.lib.lua_close.argtypes = [ctypes.c_void_p]
+        self.state = self.lib.luaL_newstate()
+        self.lib.luaL_openlibs(self.state)
+
+    def run(self, source):
+        raw = source.encode('utf-8')
+        result = self.lib.luaL_loadbufferx(self.state, raw, len(raw), b'test', None)
+        if not result:
+            result = self.lib.lua_pcallk(self.state, 0, 0, 0, 0, None)
+        if result:
+            raise AssertionError(self.lib.lua_tolstring(self.state, -1, None).decode('utf-8'))
+
+    def close(self):
+        self.lib.lua_close(self.state)
+
+
+class AddonTests(unittest.TestCase):
+    def test_manifest_targets_forever_and_loads_delivered_lua(self):
+        from prototype import __addon_version__
+        toc = ADDON.with_name('SanTTosFarmTelemetry.toc').read_text(encoding='utf-8')
+        self.assertEqual([line for line in toc.splitlines() if line.startswith('## Interface:')],
+                         ['## Interface: 16001'])
+        self.assertIn('## Version: '+__addon_version__, toc.splitlines())
+        for line in toc.splitlines():
+            if line.strip() and not line.startswith('#'):
+                self.assertTrue(ADDON.parent.joinpath(line.strip()).is_file())
+
+    def setUp(self):
+        self.lua = LuaRuntime()
+        self.lua.run(STUB)
+        self.lua.run(ADDON.read_text(encoding='utf-8'))
+
+    def tearDown(self): self.lua.close()
+
+    def test_layout_checksum_binding_and_gapped_professions(self):
+        self.lua.run('''update(); assert(#textures==144); assert(cell(0)==0x535446); assert(cell(1)==2)
+            assert(cell(5)==3124); assert(cell(29)==1); assert(cell(25)==70); assert(cell(26)==9)
+            assert(cell(28)==83); assert(cell(19)==1); assert(cell(21)==0)
+            assert(cell(35)>0)''')
+
+    def test_real_lua_colors_decoded_by_python_with_crc(self):
+        from PIL import Image,ImageDraw
+        from prototype.telemetry import read_packet
+        self.lua.run("update(); serialized=''; for _,t in ipairs(textures) do serialized=serialized..tostring(t.value)..',' end")
+        self.lua.lib.lua_getglobal.argtypes=[ctypes.c_void_p,ctypes.c_char_p]
+        self.lua.lib.lua_getglobal(self.lua.state,b'serialized')
+        data=self.lua.lib.lua_tolstring(self.lua.state,-1,None).decode()
+        colors=[int(value) for value in data.split(',') if value]
+        image=Image.new('RGB',(216,18))
+        draw=ImageDraw.Draw(image)
+        for index,value in enumerate(colors):
+            row,col=divmod(index,36)
+            draw.rectangle((col*6,row*6,col*6+5,row*6+5),fill=(value>>16,(value>>8)&255,value&255))
+        packet=read_packet(image)
+        self.assertEqual(packet.npc_id,3124)
+        self.assertEqual(packet.skill,1)
+        self.assertEqual(packet.protocol,2)
+
+    def test_public_tooltip_reports_skinnable_corpse(self):
+        self.lua.run("""C_TooltipInfo={GetUnit=function() return {lines={{leftText='Escorpídeo Operário'},{leftText='Esfolável'}}} end}
+            update(); assert(cell(3)>=512); assert(math.floor(cell(4)/256)%2==1)""")
+
+    def test_non_skinnable_tooltip_is_known_negative(self):
+        self.lua.run("""C_TooltipInfo={GetUnit=function() return {lines={{leftText='Humanoide'},{leftText='Cadáver'}}} end}
+            update(); assert(cell(3)<512); assert(math.floor(cell(4)/256)%2==1)""")
+
+    def test_secret_tooltip_remains_unknown(self):
+        self.lua.run("""C_TooltipInfo={GetUnit=function() return {lines={{leftText=secret}}} end}
+            update(); assert(cell(3)<512); assert(math.floor(cell(4)/256)%2==0)""")
+
+    def test_success_learns_npc_before_future_live_battle(self):
+        self.lua.run('''event('UNIT_SPELLCAST_START','player','cast1',8613)
+            rank=2; event('UNIT_SPELLCAST_SUCCEEDED','player','cast1',8613)
+            event('UNIT_SPELLCAST_STOP','player','cast1',8613)
+            dead=false; update(); assert(cell(21)==1); assert(cell(22)==2); assert(cell(14)==1)
+            assert(cell(15)==3124); assert(cell(16)==cell(6)); assert(cell(18)==0)
+            guid='Creature-0-1-2-3-3124-0000001235'
+            level=4; update(); assert(cell(21)==1 and cell(22)==2)
+            dead=true; update(); assert(cell(21)==0)
+            guid='Creature-0-1-2-3-3415-0000001236'
+            dead=false; update(); assert(cell(21)==0)''')
+
+    def test_aggressor_requires_public_combat_and_targeting_player(self):
+        self.lua.run("""dead=false
+            function UnitAffectingCombat() return true end
+            function UnitIsUnit(a,b) return a=='targettarget' and b=='player' end
+            update(); assert(math.floor(cell(3)/1024)%2==1)
+            function UnitIsUnit() return secret end
+            update(); assert(math.floor(cell(3)/1024)%2==0)
+            function UnitIsUnit() return true end
+            function UnitAffectingCombat(u) return u=='player' end
+            update(); assert(math.floor(cell(3)/1024)%2==0)
+            function UnitThreatSituation() return 3 end
+            update(); assert(math.floor(cell(3)/1024)%2==1)""")
+
+    def test_tap_denied_flag_and_capability(self):
+        self.lua.run("""dead=false
+            update(); assert(math.floor(cell(4)/1024)%2==0)
+            function UnitIsTapDenied() return false end
+            update(); assert(math.floor(cell(4)/1024)%2==1); assert(math.floor(cell(3)/8192)%2==0)
+            function UnitIsTapDenied() return true end
+            update(); assert(math.floor(cell(3)/8192)%2==1)
+            function UnitIsTapDenied() return secret end
+            update(); assert(math.floor(cell(4)/1024)%2==0); assert(math.floor(cell(3)/8192)%2==0)""")
+
+    def test_failed_skin_never_learns(self):
+        self.lua.run('''event('UNIT_SPELLCAST_START','player','cast1',8613)
+            event('UNIT_SPELLCAST_FAILED','player','cast1',8613)
+            update(); assert(cell(21)==0); assert(cell(14)==0)''')
+
+    def test_success_from_another_cast_does_not_learn(self):
+        self.lua.run('''event('UNIT_SPELLCAST_START','player','cast1',8613)
+            event('UNIT_SPELLCAST_SUCCEEDED','player','cast2',8613)
+            update(); assert(cell(21)==0); assert(cell(15)==0); assert(cell(16)==0)''')
+
+    def test_previous_corpse_not_reused_for_next_success(self):
+        self.lua.run('''event('UNIT_SPELLCAST_START','player','cast1',8613)
+            event('UNIT_SPELLCAST_SUCCEEDED','player','cast1',8613)
+            guid='Creature-0-1-2-3-3099-0000004444'
+            event('UNIT_SPELLCAST_SUCCEEDED','player','cast2',8613)
+            update(); assert(cell(15)==0); assert(cell(16)==0); assert(cell(21)==0)
+            assert(SanTTosFarmDB.known[3099]==nil)''')
+
+    def test_ambiguous_mouseover_never_learns(self):
+        self.lua.run('''mouseGuid='Creature-0-1-2-3-3099-0000004444'
+            event('UNIT_SPELLCAST_START','player','cast1',8613)
+            event('UNIT_SPELLCAST_SUCCEEDED','player','cast1',8613)
+            update(); assert(cell(21)==0); assert(cell(15)==0)''')
+
+    def test_secret_data_is_unavailable(self):
+        self.lua.run('''secretGUID=true; secretCombat=true; update()
+            assert(cell(5)==0); assert(cell(6)==0); assert(math.floor(cell(4)/128)%2==0)
+            assert(cell(4)%2==0); assert(cell(21)==0)''')
+
+    def test_unknown_movement_is_not_assumed_stopped_and_public_events_confirm_it(self):
+        self.lua.run('''function GetUnitSpeed() return secret end
+            update(); assert(math.floor(cell(4)/8)%2==0)
+            event('PLAYER_STARTED_MOVING'); update()
+            assert(math.floor(cell(4)/8)%2==1); assert(math.floor(cell(3)/64)%2==1)
+            event('PLAYER_STOPPED_MOVING'); update()
+            assert(math.floor(cell(4)/8)%2==1); assert(math.floor(cell(3)/64)%2==0)''')
+
+    def test_public_combat_events_provide_state_without_secret_api_values(self):
+        self.lua.run('''secretCombat=true; update(); assert(math.floor(cell(4)/128)%2==0)
+            event('PLAYER_REGEN_DISABLED'); update()
+            assert(math.floor(cell(4)/128)%2==1); assert(math.floor(cell(3)/32)%2==1)
+            event('PLAYER_REGEN_ENABLED'); update()
+            assert(math.floor(cell(4)/128)%2==1); assert(math.floor(cell(3)/32)%2==0)''')
+
+    def test_world_transition_does_not_reuse_previous_movement_or_combat(self):
+        self.lua.run('''secretCombat=true; function GetUnitSpeed() return secret end
+            event('PLAYER_REGEN_ENABLED'); event('PLAYER_STOPPED_MOVING'); update()
+            assert(math.floor(cell(4)/8)%2==1); assert(math.floor(cell(4)/128)%2==1)
+            event('PLAYER_ENTERING_WORLD'); update()
+            assert(math.floor(cell(4)/8)%2==0); assert(math.floor(cell(4)/128)%2==0)''')
+
+    def test_public_api_can_refresh_event_state(self):
+        self.lua.run('''event('PLAYER_REGEN_DISABLED'); event('PLAYER_STARTED_MOVING')
+            update(); assert(math.floor(cell(3)/32)%2==0); assert(math.floor(cell(3)/64)%2==0)''')
+
+    def test_nil_free_slots_on_confirmed_unequipped_bag_are_zero(self):
+        self.lua.run('''C_Container.GetContainerNumFreeSlots=function(bag) if bag==0 then return 12 end end
+            C_Container.GetContainerNumSlots=function(bag) return bag==0 and 16 or 0 end
+            update(); assert(cell(9)==12); assert(math.floor(cell(4)/32)%2==1)''')
+
+    def test_existing_bag_with_unknown_free_slots_remains_unavailable(self):
+        self.lua.run('''C_Container.GetContainerNumFreeSlots=function(bag) if bag==0 then return 12 end end
+            C_Container.GetContainerNumSlots=function(bag) return 16 end
+            update(); assert(cell(9)==12); assert(math.floor(cell(4)/32)%2==0)''')
+
+    def test_loot_counters_survive_window_blink(self):
+        self.lua.run('''event('LOOT_OPENED'); event('BAG_UPDATE_DELAYED'); event('LOOT_CLOSED')
+            update(); assert(cell(10)==1); assert(cell(11)==1); assert(cell(34)==1); assert(cell(3)<256)''')
+
+    def test_pet_cast_does_not_record_player_skin(self):
+        self.lua.run('''event('UNIT_SPELLCAST_START','pet','cast1',8613)
+            event('UNIT_SPELLCAST_SUCCEEDED','pet','cast1',8613)
+            update(); assert(cell(14)==0); assert(cell(21)==0)''')
+
+    def test_modifier_and_emergency_bindings_unavailable(self):
+        self.lua.run('''function GetBindingKey(action) return 'F8' end
+            update(); assert(cell(25)==0); assert(cell(26)==0); assert(cell(28)==0)
+            function GetBindingKey(action) return 'CTRL-F' end
+            update(); assert(cell(25)==0)''')
+
+    # ---- 0.7.0: linha de navegação e rendimento
+    NAV = """
+        function navcell(i)
+            local function h(k)
+                local value=textures[109+k].value
+                return math.floor(math.floor(value/65536)/17+.5)*256
+                    +math.floor((math.floor(value/256)%256)/17+.5)*16+math.floor((value%256)/17+.5)
+            end
+            return h(i*2)*4096+h(i*2+1)
+        end
+    """
+
+    VENDOR = """
+        money=1000; usedSlots={}; repaired=false; printed={}
+        function print(m) table.insert(printed,m) end
+        function GetMoney() return money end
+        -- bolsa 0: cinza, couro, verde, faca de esfolar, armadura branca, comida branca, item marcado
+        bag={{id=1001,q=0},{id=4232,q=1},{id=2002,q=2},{id=7005,q=1},{id=3003,q=1},{id=4540,q=1},{id=5005,q=1},{id=6256,q=1}}
+        items={[1001]={price=12,class=15,sub=0},[4232]={price=40,class=7,sub=6},[2002]={price=500,class=4,sub=2},
+            [7005]={price=20,class=2,sub=15},[3003]={price=30,class=4,sub=1},[4540]={price=1,class=0,sub=0},
+            [5005]={price=7,class=15,sub=0},[6256]={price=5,class=2,sub=20}}
+        C_Container.GetContainerNumSlots=function(b) if b==0 then return #bag end; return 0 end
+        C_Container.GetContainerItemInfo=function(b,s) local it=bag[s]; if not it or it.sold then return nil end
+            return {itemID=it.id, quality=it.q, hasNoValue=false, isLocked=false} end
+        C_Container.UseContainerItem=function(b,s) local it=bag[s]; it.sold=true; table.insert(usedSlots,it.id)
+            money=money+items[it.id].price end
+        function GetItemInfo(id) local it=items[id]; if not it then return nil end
+            return 'x','link',1,1,1,'t','s',1,'',1,it.price,it.class,it.sub end
+        function CanMerchantRepair() return true end
+        function GetRepairAllCost() return 250,true end
+        function RepairAllItems() repaired=true; money=money-250 end
+        function sold(id) for _,v in ipairs(usedSlots) do if v==id then return true end end; return false end
+    """
+
+    def test_vendor_sells_only_safe_items_repairs_and_reports(self):
+        self.lua.run(self.NAV+self.VENDOR+"""
+            SanTTosFarmDB={known={}, sellList={[5005]=true}}
+            update(); local shop=navcell(16); assert(math.floor(navcell(3)/128)%2==1); assert(shop%2==0)
+            event('MERCHANT_SHOW')
+            for i=1,12 do update() end
+            assert(sold(1001), 'cinza'); assert(sold(3003), 'armadura branca'); assert(sold(5005), 'marcado')
+            assert(not sold(4232), 'couro nunca'); assert(not sold(2002), 'verde nunca')
+            assert(not sold(7005), 'faca de esfolar nunca'); assert(not sold(4540), 'comida nunca')
+            assert(not sold(6256), 'vara de pesca nunca')
+            assert(repaired)
+            shop=navcell(16)
+            assert(shop%2==1, 'janela aberta'); assert(math.floor(shop/4)%2==1, 'venda concluída')
+            assert(math.floor(shop/16)%2==1, 'venda automática ligada'); assert(math.floor(shop/65536)==1, 'contador')
+            assert(printed[#printed]:find('vendeu 3 itens'))
+            event('MERCHANT_CLOSED'); update(); assert(navcell(16)%2==0)""")
+
+    def test_wide_rule_sells_useless_whites_and_keeps_valuables(self):
+        self.lua.run(self.NAV+self.VENDOR+"""
+            bag={{id=7001,q=1},{id=2589,q=1},{id=8001,q=1},{id=6948,q=1},{id=9001,q=1},{id=9002,q=1},{id=9003,q=1},{id=9004,q=2}}
+            items={[7001]={price=4,class=7,sub=8},[2589]={price=13,class=7,sub=0},[8001]={price=9,class=7,sub=0},
+                [6948]={price=0,class=15,sub=0},[9001]={price=6,class=15,sub=4},[9002]={price=8,class=7,sub=1},
+                [9003]={price=3,class=7,sub=0},[9004]={price=900,class=4,sub=2}}
+            SanTTosFarmDB={known={}, yield={[3415]={kills=1,skins=1,body={},skin={[8001]=1},names={}}}, keepList={[9003]=true}}
+            event('MERCHANT_SHOW'); for i=1,12 do update() end
+            assert(sold(7001), 'carne branca'); assert(sold(9002), 'partes')
+            assert(not sold(2589), 'tecido fica'); assert(not sold(8001), 'saiu de esfola: couro')
+            assert(not sold(6948), 'pedra de regresso'); assert(not sold(9001), 'diversos')
+            assert(not sold(9003), 'lista nunca vender'); assert(not sold(9004), 'verde fica por padrão')""")
+
+    def test_bank_deposits_leather_cloth_and_marked_items(self):
+        self.lua.run(self.NAV+self.VENDOR+"""
+            bag={{id=4232,q=1},{id=2589,q=1},{id=1001,q=0},{id=4540,q=1},{id=5005,q=1}}
+            SanTTosFarmDB={known={}, bankList={[5005]=true}}
+            C_Container.GetContainerNumFreeSlots=function(b) if b==-1 then return 24 end; return 4 end
+            event('BANKFRAME_OPENED'); for i=1,12 do update() end
+            assert(sold(4232), 'couro guardado'); assert(sold(2589), 'tecido guardado'); assert(sold(5005), 'marcado')
+            assert(not sold(1001), 'cinza não vai ao banco'); assert(not sold(4540), 'comida fica na bolsa')
+            local state=math.floor(navcell(12)/65536)
+            assert(state%2==1, 'banco aberto'); assert(math.floor(state/4)%2==1, 'guardado')
+            assert(math.floor(state/8)%2==0, 'não está cheio'); assert(math.floor(state/32)==1, 'contador')""")
+
+    def test_bank_full_is_reported(self):
+        self.lua.run(self.NAV+self.VENDOR+"""
+            bag={{id=4232,q=1}}
+            C_Container.GetContainerNumFreeSlots=function(b) if b==-1 or b>=5 then return 0 end; return 4 end
+            event('BANKFRAME_OPENED'); for i=1,12 do update() end
+            assert(not sold(4232)); local state=math.floor(navcell(12)/65536)
+            assert(math.floor(state/4)%2==1); assert(math.floor(state/8)%2==1, 'banco cheio')""")
+
+    def test_vendor_works_without_global_getiteminfo(self):
+        """22/11: o urso abria o vendedor e não vendia nada — cliente sem GetItemInfo global."""
+        self.lua.run(self.NAV+self.VENDOR+"""
+            GetItemInfo=nil
+            C_Item={GetItemInfoInstant=function(id) local it=items[id]; if not it then return nil end
+                return id,'t','s','',1,it.class,it.sub end}
+            event('MERCHANT_SHOW'); for i=1,12 do update() end
+            assert(sold(1001), 'cinza vendido mesmo sem preço conhecido'); assert(sold(3003), 'armadura branca')
+            assert(not sold(4232), 'couro nunca'); assert(not sold(4540), 'comida nunca')
+            assert(math.floor(navcell(16)/32)%8==2, 'conta 2 vendidos no pacote')""")
+
+    def test_diagnostic_command_counts_items(self):
+        self.lua.run(self.NAV+self.VENDOR+"""
+            SlashCmdList.SANTTOSFARM('diagnostico')
+            local all=table.concat(printed, '\\n')
+            assert(all:find('8 itens nas bolsas, 2 seriam vendidos, 1 são couro'), all)
+            assert(all:find('fica: item 2002 %(2002%) — qualidade 2'), all)
+            assert(all:find('fica: item 7005 %(7005%) — ferramenta/pedra'), all)
+            assert(all:find('fica: item 4540 %(4540%) — branco protegido %(classe 0/0%)'), all)""")
+
+    def test_craft_light_leather_with_macro_toggle(self):
+        self.lua.run(self.NAV+self.VENDOR+"""
+            bag={{id=2934,q=1,n=7},{id=2318,q=1,n=2}}
+            C_Container.GetContainerItemInfo=function(b,s) local it=bag[s]; if not it or it.sold then return nil end
+                return {itemID=it.id, quality=it.q, hasNoValue=false, isLocked=false, stackCount=it.n} end
+            macros={}; bindings={}; crafted={}; clock=100; closed=false
+            function GetTime() return clock end
+            function InCombatLockdown() return false end
+            function GetSpellInfo(id) if id==2108 then return 'Couraria' end end
+            function IsPlayerSpell(id) return id==2108 end
+            function GetMacroIndexByName(n) return macros[n] and 1 or 0 end
+            function CreateMacro(n,icon,body) macros[n]=body; return 1 end
+            function EditMacro(i,n,icon,body) macros[n]=body end
+            function GetBindingAction(k) return bindings[k] or '' end
+            function SetBindingMacro(k,n) bindings[k]='MACRO '..n end
+            function SaveBindings() end
+            local old=GetBindingKey
+            function GetBindingKey(a) for k,v in pairs(bindings) do if v==a then return k end end; return old(a) end
+            function GetNumTradeSkills() return 2 end
+            function GetTradeSkillItemLink(i) return i==2 and '|Hitem:2318:0|h[Couro Leve]|h' or '|Hitem:5957:0|h' end
+            function DoTradeSkill(i,n) table.insert(crafted,{i,n}) end
+            function CloseTradeSkill() closed=true end
+            SlashCmdList.SANTTOSFARM('couro')
+            assert(macros.STFCouro=='/cast Couraria', macros.STFCouro)
+            assert(bindings.F7=='MACRO STFCouro')
+            update(); local v=navcell(15); assert(math.floor(v/256)%256==118, 'tecla F7 no pacote')
+            assert(math.floor(v/16)%16==0, 'tem retalhos: nada a avisar')
+            event('TRADE_SKILL_SHOW'); assert(macros.STFCouro=='/run SanTTosFarm_Craft()')
+            update(); assert(math.floor(navcell(15)/16)%2==1, 'janela aberta')
+            SanTTosFarm_Craft(); assert(crafted[1][1]==2 and crafted[1][2]==2, 'receita certa, 2 vezes')
+            bag[1].n=1; bag[2].n=4; clock=clock+2; event('UNIT_SPELLCAST_SUCCEEDED','player'); clock=clock+2
+            update(); assert(closed, 'fecha a Couraria')
+            v=navcell(15); assert(math.floor(v/64)%2==1, 'fabricado'); assert(math.floor(v/65536)==1, 'contador')
+            assert(math.floor(v/128)%2==1, 'agora não sobra retalho')
+            local all=table.concat(printed,'\\n'); assert(all:find('fabricou 2 Light Leather'), all)
+            event('TRADE_SKILL_CLOSE'); assert(macros.STFCouro=='/cast Couraria')""")
+
+    MAILSTUB = """
+        macros={}; bindings={}; sent={}; attached={}; cursor=nil; closedMail=false
+        function InCombatLockdown() return false end
+        function GetMacroIndexByName(n) return macros[n] and 1 or 0 end
+        function CreateMacro(n,icon,body) macros[n]=body; return 1 end
+        function EditMacro(i,n,icon,body) macros[n]=body end
+        function GetBindingAction(k) return bindings[k] or '' end
+        function SetBindingMacro(k,n) bindings[k]='MACRO '..n end
+        function SaveBindings() end
+        local old=GetBindingKey
+        function GetBindingKey(a) for k,v in pairs(bindings) do if v==a then return k end end; return old(a) end
+        C_Container.PickupContainerItem=function(b,s) cursor=s end
+        function ClickSendMailItemButton(i) attached[i]=bag[cursor].id; bag[cursor].sold=true end
+        function SendMail(to,subject,body) table.insert(sent,{to=to,n=#attached}) end
+        function CloseMail() closedMail=true end
+    """
+
+    def test_mail_sends_leather_and_cloth_to_alt(self):
+        self.lua.run(self.NAV+self.VENDOR+self.MAILSTUB+"""
+            bag={{id=4232,q=1},{id=2589,q=1},{id=1001,q=0},{id=2318,q=1}}
+            SlashCmdList.SANTTOSFARM('correio Santozza Gorn')
+            assert(macros.STFCorreio:find('/cleartarget')); assert(bindings.F7=='MACRO STFCorreio')
+            update(); local v=navcell(14); assert(math.floor(v/256)%256==118, 'tecla no pacote')
+            event('MAIL_SHOW'); assert(macros.STFCorreio=='/run SanTTosFarm_Mail()')
+            update(); assert(math.floor(navcell(14)/16)%2==1, 'correio aberto')
+            SanTTosFarm_Mail()
+            assert(sent[1].to=='Santozza Gorn' and sent[1].n==3, 'couro, tecido e Light Leather')
+            for _,id in ipairs(attached) do assert(id~=1001, 'cinza não vai') end
+            event('MAIL_SEND_SUCCESS'); update()
+            v=navcell(14); assert(math.floor(v/64)%2==1, 'enviado'); assert(math.floor(v/65536)==1)
+            assert(closedMail)
+            event('MAIL_CLOSED'); assert(macros.STFCorreio:find('/cleartarget'))""")
+
+    def test_mail_retries_with_hyphen_when_space_name_fails(self):
+        self.lua.run(self.NAV+self.VENDOR+self.MAILSTUB+"""
+            bag={{id=4232,q=1}}
+            SlashCmdList.SANTTOSFARM('correio Santozza Gorn')
+            event('MAIL_SHOW'); SanTTosFarm_Mail(); assert(sent[1].to=='Santozza Gorn')
+            event('MAIL_FAILED'); update()
+            assert(math.floor(navcell(14)/128)%2==0, 'ainda não é erro'); assert(math.floor(navcell(14)/65536)==1)
+            SanTTosFarm_Mail(); assert(sent[2].to=='Santozza-Gorn' and #sent==2)
+            event('MAIL_SEND_SUCCESS'); update(); assert(math.floor(navcell(14)/64)%2==1, 'enviado')
+            assert(printed[#printed]:find('Santozza%-Gorn'))""")
+
+    def test_mail_command_tolerates_case_and_extra_spaces(self):
+        self.lua.run(self.NAV+self.VENDOR+self.MAILSTUB+"""
+            SlashCmdList.SANTTOSFARM('  Correio   Santozza   Gorn ')
+            assert(SanTTosFarmDB.vendor.mailTo=='Santozza Gorn', tostring(SanTTosFarmDB.vendor.mailTo))
+            assert(macros.STFCorreio:find('/cleartarget'))""")
+
+    def test_service_key_falls_back_to_numpad_when_f_keys_are_taken(self):
+        self.lua.run(self.NAV+self.VENDOR+self.MAILSTUB+"""
+            for _,k in ipairs({'F6','F7','F9','F10','F11','F12'}) do bindings[k]='ALGO' end
+            SlashCmdList.SANTTOSFARM('correio Santozza Gorn')
+            assert(bindings.NUMPAD1=='MACRO STFCorreio')
+            update(); assert(math.floor(navcell(14)/256)%256==97, 'VK do numpad 1')""")
+
+    def test_mail_takes_leather_from_reagent_bag(self):
+        """30/11: o couro estava na Woolen Reagent Bag (bolsa 5) e o correio enviou 0 itens."""
+        self.lua.run("NUM_TOTAL_EQUIPPED_BAG_SLOTS=5\n"+self.NAV+self.VENDOR+self.MAILSTUB+"""
+            bag={{id=1001,q=0}}; reagent={{id=4232,q=1},{id=2318,q=1}}
+            C_Container.GetContainerNumSlots=function(b) if b==0 then return #bag elseif b==5 then return #reagent end; return 0 end
+            C_Container.GetContainerItemInfo=function(b,s) local it=(b==5 and reagent or bag)[s]
+                if not it or it.sold then return nil end
+                return {itemID=it.id, quality=it.q, hasNoValue=false, isLocked=false} end
+            C_Container.PickupContainerItem=function(b,s) cursor=(b==5 and reagent or bag)[s] end
+            function ClickSendMailItemButton(i) attached[i]=cursor.id; cursor.sold=true end
+            SlashCmdList.SANTTOSFARM('correio Santozza Gorn')
+            event('MAIL_SHOW'); SanTTosFarm_Mail()
+            assert(sent[1] and sent[1].n==2, 'couro da bolsa de reagentes vai no envio')""")
+
+    def test_interact_key_only_on_at_the_mailbox(self):
+        """01/12: com a Tecla de interação sempre ligada o F pegava o cadáver no meio da luta."""
+        self.lua.run(self.NAV+self.VENDOR+self.MAILSTUB+"""
+            cvars={SoftTargetInteract='3'}; clock=100
+            function GetTime() return clock end
+            function GetCVar(k) return cvars[k] end
+            function SetCVar(k,v) cvars[k]=v end
+            SlashCmdList.SANTTOSFARM('correio Santozza Gorn')
+            assert(macros.STFCorreio:find('SoftTargetInteract 3'), macros.STFCorreio)
+            update(); clock=clock+16; update(); update()
+            assert(cvars.SoftTargetInteract=='0', 'desliga fora do correio')
+            cvars.SoftTargetInteract='3'; event('MAIL_SHOW'); clock=clock+30; update()
+            assert(cvars.SoftTargetInteract=='3', 'fica ligada com o correio aberto')
+            event('MAIL_CLOSED'); assert(cvars.SoftTargetInteract=='0', 'desliga ao fechar')""")
+
+    def test_click_to_move_is_off_while_fishing_and_comes_back(self):
+        """06/12: clique direito fora da boia com "Clique para mover" ligado fazia o personagem andar."""
+        self.lua.run(self.NAV+"""
+            cvars={autoInteract='1'}; clock=100
+            function GetTime() return clock end
+            function GetCVar(k) return cvars[k] end
+            function SetCVar(k,v) cvars[k]=v end
+            function InCombatLockdown() return false end
+            event('UNIT_SPELLCAST_CHANNEL_START','player','cast-1',7620)
+            assert(cvars.autoInteract=='0', 'desliga ao começar a pescar')
+            event('UNIT_SPELLCAST_CHANNEL_STOP','player','cast-1',7620)
+            clock=clock+10; update(); assert(cvars.autoInteract=='0', 'continua desligado entre um lançamento e outro')
+            event('UNIT_SPELLCAST_CHANNEL_START','player','cast-2',7620)
+            event('UNIT_SPELLCAST_CHANNEL_STOP','player','cast-2',7620)
+            clock=clock+21; update(); assert(cvars.autoInteract=='1', 'religa 20 s depois da última pesca')
+            cvars.autoInteract='0'
+            event('UNIT_SPELLCAST_CHANNEL_START','player','cast-3',7620)
+            clock=clock+30; event('UNIT_SPELLCAST_CHANNEL_STOP','player','cast-3',7620); clock=clock+25; update()
+            assert(cvars.autoInteract=='0', 'quem já pescava sem Clique para mover continua sem')""")
+
+    def test_mail_without_name_reports_error(self):
+        self.lua.run(self.NAV+self.VENDOR+self.MAILSTUB+"""
+            bag={{id=4232,q=1}}
+            event('MAIL_SHOW'); SanTTosFarm_Mail(); update()
+            assert(math.floor(navcell(14)/128)%2==1, 'erro sem nome')""")
+
+    def test_vendor_blocked_by_game_is_reported(self):
+        self.lua.run(self.NAV+self.VENDOR+"""
+            event('MERCHANT_SHOW'); event('ADDON_ACTION_BLOCKED','SanTTosFarmTelemetry','UseContainerItem')
+            update(); assert(math.floor(navcell(16)/8)%2==1)""")
+
+    def test_vendor_macro_setup_binds_free_key_and_reports_it(self):
+        self.lua.run(self.NAV+self.VENDOR+"""
+            macros={}; bindings={F7='TOGGLEBAG'}
+            function InCombatLockdown() return false end
+            function UnitName() return 'Barg' end
+            function UnitCanAttack() return false end
+            function GetMacroIndexByName(n) return macros[n] and 1 or 0 end
+            function CreateMacro(n,icon,body) macros[n]=body; return 1 end
+            function EditMacro(i,n,icon,body) macros[n]=body end
+            function GetBindingAction(k) return bindings[k] or '' end
+            function SetBindingMacro(k,n) bindings[k]='MACRO '..n end
+            function SaveBindings() end
+            local old=GetBindingKey
+            function GetBindingKey(a) for k,v in pairs(bindings) do if v==a then return k end end; return old(a) end
+            SlashCmdList.SANTTOSFARM('vendedor')
+            assert(macros.STFVendedor=='/targetexact Barg')
+            assert(bindings.F6=='MACRO STFVendedor', 'F7 ocupada: usa F6')
+            update(); assert(math.floor(navcell(16)/256)%256==117)""")
+
+    def test_nav_row_tells_what_is_under_the_mouse(self):
+        # 0.7.16 (pesca): boia de pesca pelo nome no tooltip; jogador/NPC pela unidade "mouseover".
+        self.lua.run(self.NAV+"""
+            local shown, name, mouseUnit = false, nil, false
+            GameTooltip={IsShown=function() return shown end}
+            GameTooltipTextLeft1={GetText=function() return name end}
+            local oldExists=UnitExists
+            function UnitExists(u) if u=='mouseover' then return mouseUnit end; return oldExists(u) end
+            update(); local caps, flags = navcell(3), navcell(4)
+            assert(math.floor(caps/16)%2==1); assert(math.floor(flags/4)%4==0)
+            shown, name = true, 'Fishing Bobber'; update()
+            assert(math.floor(navcell(4)/4)%2==1); assert(math.floor(navcell(4)/8)%2==0)
+            mouseUnit = true; update()
+            assert(math.floor(navcell(4)/8)%2==1); assert(math.floor(navcell(4)/4)%2==0)
+            mouseUnit, name = false, 'Mailbox'; update()
+            assert(math.floor(navcell(4)/4)%4==0)""")
+
+    def test_nav_row_without_apis_reports_no_capabilities(self):
+        self.lua.run(self.NAV+"""update(); assert(navcell(0)==0x534E56); assert(navcell(1)==1)
+            assert(navcell(3)==0 or navcell(3)==8)""")
+
+    def test_nav_row_encodes_position_facing_and_movement_keys(self):
+        self.lua.run(self.NAV+"""
+            function UnitPosition() return -1234.5, 2500.25, 10, 0 end
+            function GetPlayerFacing() return 1.5 end
+            C_Map={GetBestMapForUnit=function() return 1411 end,
+                   GetPlayerMapPosition=function() return {GetXY=function() return .25,.75 end} end}
+            function CheckInteractDistance(u,i) return i==4 end
+            function UnitIsGhost() return false end
+            function UnitClassification() return 'elite' end
+            local keys={MOVEFORWARD='W',TURNLEFT='A',TURNRIGHT='D',JUMP='SPACE'}
+            local base=GetBindingKey
+            function GetBindingKey(a) return keys[a] or base(a) end
+            update()
+            local caps=navcell(3)
+            assert(caps%2==1 and math.floor(caps/2)%2==1 and math.floor(caps/4)%2==1)
+            assert(navcell(5)==math.floor(2500.25*10+.5)+8388608)
+            assert(navcell(6)==math.floor(-1234.5*10+.5)+8388608)
+            assert(navcell(7)==1500000); assert(navcell(8)==1411)
+            assert(navcell(9)==250000); assert(navcell(10)==750000)
+            assert(navcell(11)==87+256*65+65536*68); assert(navcell(12)%256==32)
+            assert(math.floor(navcell(3)/16)%2==0)  -- distância não é mais lida (bloqueada pelo WoW)
+            assert(navcell(14)==1)""")
+
+    def test_skin_loot_yield_is_recorded_per_npc_type(self):
+        self.lua.run("""
+            function GetNumLootItems() return 2 end
+            function GetLootSlotLink(i) return ({'|cff9d9d9d|Hitem:2934::|h[Ruined Leather Scraps]|h|r','|Hitem:2318::|h[Light Leather]|h'})[i] end
+            function GetLootSlotInfo(i) return nil, ({'Ruined Leather Scraps','Light Leather'})[i], i end
+            event('UNIT_SPELLCAST_START','player','cast-1',8613)
+            event('UNIT_SPELLCAST_SUCCEEDED','player','cast-1',8613)
+            event('LOOT_OPENED')
+            local y=SanTTosFarmDB.yield[3124]
+            assert(y.skins==1); assert(y.skin[2318]==2); assert(y.skin[2934]==1)
+            assert(y.names[2318]=='Light Leather')
+            event('LOOT_CLOSED'); now=now+10; event('LOOT_OPENED')
+            assert(y.kills==1); assert(y.body[2318]==2)""")
+
+    def test_daily_ledger_counts_skins_loot_coin_sales_and_mail(self):
+        self.lua.run(self.NAV+self.VENDOR+self.MAILSTUB+"""
+            function date(f) return '2026-12-03' end
+            function GetNumLootItems() return 1 end
+            function GetLootSlotLink(i) return '|Hitem:2318::|h[Light Leather]|h' end
+            function GetLootSlotInfo(i) return nil, 'Light Leather', 3 end
+            event('PLAYER_ENTERING_WORLD')
+            event('UNIT_SPELLCAST_START','player','cast-1',8613); event('UNIT_SPELLCAST_SUCCEEDED','player','cast-1',8613)
+            event('LOOT_OPENED'); event('LOOT_CLOSED'); now=now+10
+            money=money+57; event('PLAYER_MONEY')
+            local d=SanTTosFarmDB.ledger['2026-12-03']
+            assert(d.skins==1 and d.skin[2318]==3, 'couro da esfola'); assert(d.names[2318]=='Light Leather')
+            assert(d.coin==57, 'moedas do saque: '..tostring(d.coin))
+            event('MERCHANT_SHOW'); for i=1,12 do update() end
+            assert(d.sold==42, 'vendido: '..tostring(d.sold)); assert(d.repair==250)
+            assert(d.coin==57, 'venda não conta como moeda de saque')
+            event('MERCHANT_CLOSED')
+            bag={{id=4232,q=1}}
+            SlashCmdList.SANTTOSFARM('correio Santozza Gorn')
+            event('MAIL_SHOW'); SanTTosFarm_Mail(); event('MAIL_SEND_SUCCESS')
+            assert(d.mails==1 and d.mailed[4232]==1 and d.postage==30)""")
+
+
+if __name__=='__main__': unittest.main()
+
+
+class NoBlockedCallsTests(unittest.TestCase):
+    def test_addon_never_calls_functions_the_game_blocks(self):
+        source = ADDON.read_text(encoding='utf-8')
+        code = '\n'.join(line.split('--')[0] for line in source.splitlines())
+        for name in ('CheckInteractDistance', 'IsItemInRange', 'TargetUnit', 'CastSpell', 'UseAction'):
+            self.assertNotIn(name, code)

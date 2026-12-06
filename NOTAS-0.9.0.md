@@ -1,0 +1,76 @@
+# SanTTos Farm 0.9.0 — Menu de entrada
+
+- O app abre no menu **Qual farm vamos fazer?**, com um cartão por farm: Farm de couro e Pesca.
+  Mineração e Herbalismo aparecem como "em breve".
+- Ao escolher um farm, só as abas dele aparecem (couro: Farm, Preparar, Avançado; pesca: Pesca).
+  A aba **⌂ Início** volta ao menu. O último farm usado fica marcado.
+- Com um farm rodando, o app não deixa abrir outro (pare com F8 antes).
+- Rodapé: vida, alvo e esfolas só aparecem no farm de couro.
+- Farm novo no futuro: um item em `prototype/farms.py` (nome, ícone, descrição e abas).
+- Testes: tests/test_menu.py (5 testes).
+
+## Ícone e SanTTos Farm.exe
+- Ícone novo (assets/santtos.ico e .png): brasão roxo e dourado com o "S", espada (couro) e vara de pesca
+  cruzadas. Nos tamanhos pequenos (16-32 px) só o escudo com o S. Aparece no app, na barra de tarefas e no .exe.
+  Para redesenhar: `python tools/make_icon.py`.
+- **SanTTos Farm.exe** na pasta principal: lançador com o ícone. Abre o app da mesma pasta sem janela preta.
+  Na primeira vez sem instalação, roda o INSTALAR.bat; se o app fechar com erro, mostra a mensagem e grava
+  data/erro-ao-abrir.txt; na primeira abertura oferece um atalho na área de trabalho.
+  Ele não leva o programa dentro: atualizar os .py não exige gerar o .exe de novo.
+  Para gerar de novo (só se mudar o ícone): tools/launcher/GERAR-EXE.bat.
+- O INICIAR.bat continua funcionando como antes.
+
+## Aba Addon (canto direito, para todos os farms e para PC novo)
+- Aba **🧩 Addon** sempre visível no canto direito, com bolinha verde (ok) ou amarela (precisa de atenção).
+- Mostra a situação (instalado e atualizado / desatualizado / não instalado neste PC), a pasta do WoW e
+  um botão principal que muda conforme o caso: Instalar, Atualizar ou Reinstalar (sem pedir o Wow.exe de novo).
+- **Testar agora**: lê a tela do WoW e confere faixa do addon, linha de navegação, Saque automático e
+  tecla Interagir com alvo.
+- No menu de entrada aparece só um aviso quando o addon precisa de atenção.
+- Trocar de PC: copiar a pasta SanTTos-Farm inteira, abrir o SanTTos Farm.exe (o instalador recria o
+  Python/.venv se precisar) e clicar em Instalar addon.
+- O botão antigo da aba Preparar continua lá.
+
+## Pesca: puxada mais rápida e no lugar certo (06/12, 50 puxadas analisadas)
+- Só 9 de ~50 puxadas deram peixe. Cerca de 15 eram fisgadas reais (boia descendo 30-50 px), mas o
+  clique ia no lugar onde a boia boiava antes; em 3 delas o clique nem pegou na boia.
+- Agora o app clica onde a boia está no quadro da fisgada, confere pelo cursor do WoW (ponto atual,
+  depois o ponto antigo) e segue a boia que deriva com a água enquanto espera.
+- Puxada na hora: sem espera depois de ver a fisgada (antes ~0,4 s) e quadros mais seguidos enquanto observa.
+- O log registra cada puxada (evento fish_click): ponto clicado, se o cursor confirmou e o tempo da
+  fisgada até o clique, para a próxima análise.
+
+## Pesca: nunca clicar fora da boia (06/12, 03:23)
+- Sessão das 03:23: 4 boias novas ao mesmo tempo, nenhuma confirmada pelo cursor; o app ficou com a melhor
+  delas, o clique caiu na água e, com "Clique para mover" ligado, o personagem andou. Os lançamentos
+  seguintes foram recusados e a pesca parou.
+- Agora, com "Clique para mover" ligado (ou depois que o cursor já confirmou uma vez), o app só trava numa
+  boia confirmada pelo cursor e só clica com o cursor em cima dela. Sem confirmação, não clica.
+- A imagem da fisgada passou a ser salva depois do clique (atrasava a puxada em ~0,3 s; puxada medida: 0,49 s).
+
+## Pesca: ajuste automático em vez de parar
+- Não para mais por "5 cliques seguidos sem peixe" nem por "6 pescas sem perceber a fisgada".
+- Clicou e não veio peixe: a sensibilidade baixa (×0,88). A pesca acabou sem perceber a fisgada: sobe (×1,12).
+  Limites 0,4 a 2,0. Depois de 3 erros seguidos, passa a exigir a fisgada em 2 quadros seguidos.
+- O status mostra cada ajuste ("Ajustando a sensibilidade: 1,00 → 0,88"); o resumo mostra a sensibilidade atual.
+- No fim da sessão, o valor aprendido vai para o campo Sensibilidade e fica salvo para a próxima.
+- Continua parando por: F8, combate, morte, bolsa cheia, fim da sessão, jogo recusando o lançamento
+  3 vezes e 5 lançamentos seguidos sem achar a boia.
+
+## 0.9.1 — Pesca não confunde mais jogadores e NPCs com a boia (addon 0.7.16)
+- Problema: a confirmação pelo cursor também acendia em cima de jogadores e NPCs (balão, espada, bolsa),
+  então capas e roupas vermelhas viravam "boia".
+- Addon 0.7.16: a linha de navegação diz o que está debaixo do mouse: boia de pesca (nome "Fishing Bobber"
+  no tooltip) ou um jogador/NPC (unidade "mouseover"). Usa os bits da distância, que o addon não lê mais.
+- O app só aceita a boia quando o jogo confirma "boia" e o cursor mudou; jogador/NPC é descartado e o lugar
+  fica evitado por 90 s nos próximos lançamentos. Na puxada confere de novo e nunca clica em jogador/NPC.
+- O vermelho de outras coisas perto da boia (capa de NPC parado, outra boia) fica fora da medida da fisgada.
+- A pesca pede para atualizar o addon (aba Addon + /reload) se ele for antigo.
+
+## 0.9.2 — Personagem não sai mais andando na pesca (addon 0.7.17)
+- Sessão longa (04:34-04:59): 39 peixes em 24,5 min (96/h). Cada sessão terminou com o personagem andando
+  logo depois de um clique sem peixe: a boia sumiu no instante do clique, ou era a boia de outro jogador
+  (o nome no tooltip é igual), e o "Clique para mover" levou o personagem até lá.
+- Addon 0.7.17: desliga o "Clique para mover" (CVar autoInteract) quando a Pesca começa e religa 20 s depois
+  da última pesca. Quem já pescava com ele desligado continua igual. Sobrevive a /reload no meio da pesca.
+- App: se o personagem começar a andar até 2 s depois de um clique, toca a tecla de andar para trás para parar.

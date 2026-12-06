@@ -1,0 +1,737 @@
+"""Rota completa: patrulha, procura alvo, luta, saqueia, esfola e segue.
+
+Prioridades a cada leitura:
+1. Morte, F8, leitura inválida -> para.
+2. Vida baixa em combate -> poção; abaixo do limite de fuga -> corre ao ponto seguro.
+3. Fora de combate com vida baixa -> descansa (cura e/ou comida).
+4. Atacado durante a patrulha -> defende (luta com o agressor e coleta).
+5. Patrulha pelos pontos da rota, apertando Tab para achar alvos próximos.
+6. Alvo permitido -> a mesma rotina de luta e coleta do farm contínuo (AutoPolicy).
+
+7. Bolsas cheias -> vai ao vendedor (vende o lixo, conserta) e ao banco (guarda couro), se gravados, e volta.
+
+Ações extras para o executor: 'fwd_down', 'fwd_up', 'turn_left:S', 'turn_right:S',
+'jump', 'potion', 'heal', 'food', 'vendor' e 'bank' (macros que selecionam o vendedor e o banqueiro).
+"""
+from dataclasses import dataclass, field
+import math
+
+from .core import Decision
+from .automatic import AutoPolicy, AutoSettings, eligibility
+from .navigation import Navigator, AxisCalibration, transform, distance
+from .survival import SurvivalSettings, Rest, PotionTimer
+from . import nav_strip as ns
+
+ELITE = (1, 3, 4)
+SERVICES = {
+    'vendor': {'name': 'vendedor', 'go': 'IR AO VENDEDOR', 'act': 'VENDER', 'cmd': '/stf vendedor', 'action': 'vendor',
+               'cap': ns.VENDOR, 'vk': 'vendor_vk', 'addon': '0.7.8', 'doing': 'vendendo o lixo', 'done': 'Vendido'},
+    'bank': {'name': 'banco', 'go': 'IR AO BANCO', 'act': 'GUARDAR NO BANCO', 'cmd': '/stf banco', 'action': 'bank',
+             'cap': ns.BANK, 'vk': 'bank_vk', 'addon': '0.7.9', 'doing': 'guardando couro e tecido',
+             'done': 'Guardado no banco'},
+}
+SERVICES['craft'] = {'name': 'vendedor', 'cmd': '/stf couro', 'action': 'craft'}
+SERVICES['mail'] = {'name': 'correio', 'go': 'IR AO CORREIO', 'act': 'CORREIO', 'cmd': '/stf correio Nome Sobrenome',
+                    'action': 'mail', 'cap': ns.MAIL, 'vk': 'mail_vk', 'addon': '0.7.13'}
+TRIP_PHASES = ('IR AO VENDEDOR', 'IR AO BANCO', 'IR AO CORREIO', 'VOLTAR PARA A ROTA')
+SERVICE_PHASES = ('VENDER', 'GUARDAR NO BANCO', 'FABRICAR', 'CORREIO')
+
+
+@dataclass
+class GrindSettings:
+    max_hours: float = 2.0
+    idle_minutes: float = 15.0          # sem matar nada -> volta ao ponto seguro e para
+    tab_every: float = 1.5
+    engage_limit: float = 150.0
+    require_known_skin: bool = False    # True: só ataca tipos com couro já aprendido
+    allow_neutral: bool = True          # mobs amarelos (neutros) entram na rota
+    level_above: int = 2                # aceita mobs até N níveis acima do personagem
+    skip_elites: bool = True
+    cast_interval: float = 1.0
+    use_vendor: bool = True             # bolsas cheias -> vender no vendedor gravado na rota
+    use_bank: bool = True               # ... e guardar couro/tecido no banco gravado na rota
+    use_craft: bool = True              # no vendedor: Ruined Leather Scraps -> Light Leather (Couraria)
+    use_mail: bool = True               # mandar couro/tecido pelo correio (/stf correio Nome)
+    sell_below: int = 4                 # vai vender quando sobrarem só N espaços livres
+    sell_at_end: bool = True            # fim da sessão: passa no vendedor antes de parar
+    survival: SurvivalSettings = field(default_factory=SurvivalSettings)
+
+    def validate(self):
+        if not 0.05 <= self.max_hours <= 8:
+            raise ValueError('Sessão da rota: entre 3 minutos e 8 horas.')
+        if not 1 <= self.idle_minutes <= 120:
+            raise ValueError('Tempo sem alvo: entre 1 e 120 minutos.')
+        if not 1 <= self.sell_below <= 30:
+            raise ValueError('Vender com: entre 1 e 30 espaços livres.')
+        if not 0 <= self.level_above <= 5:
+            raise ValueError('Níveis acima: entre 0 e 5.')
+        self.survival.validate()
+
+
+class GrindPolicy:
+    def __init__(self, route, settings=None, stats=None, errand=None):
+        self.route = route
+        # 03/12: botões "Ir ao ponto seguro / vendedor / correio / banco": vai, faz o serviço e para lá.
+        self.errand = errand
+        self.s = settings or GrindSettings()
+        self.s.validate()
+        self.stats = stats if stats is not None else {}
+        self.nav = Navigator()
+        self.potion = PotionTimer()
+        self.phase = 'PREPARAR'
+        self.since = None
+        self.started = None
+        self.stable = 0
+        self.axis = route.axis
+        self.calibration = None
+        self.index = None
+        self.direction = 1
+        self.next_tab = 0.0
+        self.tabbed_at = None
+        self.candidate = None
+        self.candidate_frames = 0
+        self.skipped = {}
+        self.rejected = {}
+        self.engagement = None
+        self.engaged_at = None
+        self.flee_path = []
+        self.rest = None
+        self.last_kill = None
+        self.kills = 0
+        self.skins = 0
+        self.flees = 0
+        self.stopped = False
+        self.after_safe = None
+        self.candidate_unknown_beast = False
+        self.trip = []
+        self.sell = None
+        self.sales = 0
+        self.deposits = 0
+        self.crafts = 0
+        self.mails = 0
+        self.queue = []
+        self.vendor_failed = None
+        self.ending = False
+
+    # ------------------------------------------------------------ apoio
+    def result(self, reason, action=None, stop=False):
+        self.stopped = self.stopped or stop
+        return Decision(self.phase, reason, action, stop)
+
+    def go(self, phase, now, reason, action=None, stop=False):
+        self.phase, self.since = phase, now
+        return self.result(reason, action, stop)
+
+    def point(self, raw):
+        return transform(raw, self.axis)
+
+    def position(self, nav):
+        return self.point((nav.x, nav.y))
+
+    def release(self, now, phase, reason):
+        """Solta o W antes de mudar para uma fase que não anda."""
+        self.nav.keep_moving = False
+        drive = self.nav.stop()
+        return self.go(phase, now, reason, drive.action)
+
+    def summary(self):
+        text = f'{self.kills} abates, {self.skins} esfolas, {self.flees} fugas'
+        return text+(f', {self.sales} vendas' if self.sales else '')+(f', {self.deposits} idas ao banco' if self.deposits else '')+(f', {self.crafts} fabricações de couro' if self.crafts else '')+(f', {self.mails} envios pelo correio' if self.mails else '')
+
+    # ------------------------------------------------------------ passo
+    def step(self, v, p, nav):
+        now = v.timestamp
+        if self.stopped:
+            return self.result('Rota encerrada.', stop=True)
+        if self.started is None:
+            self.started = self.since = self.last_kill = now
+        if nav is None or not nav.cap(ns.POSITION | ns.FACING):
+            return self.result('Posição/direção indisponíveis. Atualize o addon para 0.7.0 e reinicie o WoW.', stop=True)
+        if nav.cap(ns.DEATH) and nav.flag(ns.DEAD):
+            return self.go('MORTO', now, 'O personagem morreu. A rota parou; recupere o corpo manualmente.', stop=True)
+        if not v.valid or not v.focused or not v.geometry_ok or v.health is None:
+            return self.result('Leitura inválida ou o WoW perdeu o foco.', stop=True)
+        if not (nav.forward_vk and nav.turn_left_vk and nav.turn_right_vk):
+            return self.result('Associe teclas a Andar para frente, Virar à esquerda e Virar à direita no WoW.', stop=True)
+        if (self.route.map_id and nav.map_id and nav.map_id != self.route.map_id
+                and self.phase not in TRIP_PHASES+SERVICE_PHASES):
+            return self.result('Você está em outro mapa. A rota foi gravada em outro lugar.', stop=True)
+        combat = p.flag(32) if p.cap(128) else v.combat
+        s = self.s.survival
+
+        if (now-self.started > self.s.max_hours*3600 and not self.ending
+                and self.phase not in ('FUGIR', 'VOLTAR AO PONTO SEGURO')+TRIP_PHASES[:3]+SERVICE_PHASES):
+            if self.s.sell_at_end and not combat and self.vendor_problem(nav) is None:
+                self.ending = True
+                return self.to_vendor(now, nav, 'Tempo máximo da sessão atingido: vendendo antes de parar.')
+            return self.to_safe(now, nav, 'Tempo máximo da sessão atingido.', stop_after=True)
+
+        if self.phase == 'PREPARAR':
+            self.stable += 1
+            if self.stable < 3:
+                return self.result('Conferindo posição, direção e atalhos de movimento.')
+            if self.axis is None:
+                self.calibration = AxisCalibration()
+                self.calib_step = 0
+                self.nav.forward = True
+                return self.go('CALIBRAR EIXOS', now, 'Andando em duas direções para conferir os eixos do mapa (uns 4 s).', 'fwd_down')
+            return self.start_patrol(now, nav, 'Rota pronta.')
+
+        if self.phase == 'CALIBRAR EIXOS':
+            # Roteiro: anda 1,3 s, vira ~90° à esquerda, anda mais 1,3 s.
+            elapsed = now-self.since
+            self.calibration.add((nav.x, nav.y), nav.facing, self.nav.forward)
+            if combat:
+                return self.release(now, 'PREPARAR', 'Combate durante a calibração; parando.')
+            if self.calib_step == 0 and elapsed >= 1.3:
+                self.calib_step = 1
+                self.nav.forward = False
+                return self.result('Calibrando: virando 90°.', 'fwd_up')
+            if self.calib_step == 1:
+                self.calib_step = 2
+                return self.result('Calibrando: virando 90°.', 'turn_left:0.50')
+            if self.calib_step == 2 and elapsed >= 2.0:
+                self.calib_step = 3
+                self.nav.forward = True
+                self.calib_resume = now
+                return self.result('Calibrando: andando na nova direção.', 'fwd_down')
+            if self.calib_step == 3 and now-self.calib_resume >= 1.3:
+                mode, error = self.calibration.result()
+                self.nav.forward = False
+                if mode is None:
+                    return self.go('CALIBRAR EIXOS', now, 'Não deu para confirmar os eixos. Ande em campo aberto, sem obstáculos, e tente de novo.',
+                                   'fwd_up', stop=True)
+                self.axis = self.route.axis = mode
+                self.nav.forward = True
+                return self.start_patrol(now, nav, f'Eixos confirmados (modo {mode}).', release=True)
+            return self.result('Calibrando a direção do movimento.')
+
+        # ---- sobrevivência
+        if combat and self.phase not in ('FUGIR',) and s.flee_enabled and v.health < s.flee_below:
+            self.flees += 1
+            return self.flee(now, nav, f'Vida {v.health:.0%}: fugindo para o ponto seguro.')
+        if self.potion.want(s, now, v.health, combat):
+            return self.result(f'Vida {v.health:.0%} em combate: usando a poção.', 'potion')
+
+        if self.phase == 'FUGIR':
+            return self.flee_step(now, v, nav, combat)
+        if self.phase == 'VOLTAR AO PONTO SEGURO':
+            return self.safe_step(now, v, nav, combat)
+        if self.phase in TRIP_PHASES:
+            return self.trip_step(now, v, p, nav, combat)
+        if self.phase == 'FABRICAR':
+            return self.craft_step(now, v, p, nav, combat)
+        if self.phase == 'CORREIO':
+            return self.mail_step(now, v, p, nav, combat)
+        if self.phase in SERVICE_PHASES[:2]:
+            return self.sell_step(now, v, p, nav, combat)
+        if self.phase == 'DESCANSAR':
+            if combat:
+                return self.defend(now, 'Atacado durante o descanso; defendendo.')
+            state, action, reason = self.rest.step(now, v.health, nav.cap(ns.EATING) and nav.flag(ns.IS_EATING), p.flag(64))
+            if action == 'stop':
+                return self.result(reason, self.nav.stop().action or 'fwd_up')
+            if state == 'done':
+                return self.start_patrol(now, nav, reason)
+            return self.result(reason, action)
+
+        if self.phase in ('LUTAR', 'DEFENDER'):
+            return self.engage_step(now, v, p, nav, combat)
+
+        # ---- patrulha
+        if self.phase == 'PATRULHA':
+            if combat:
+                return self.defend(now, 'Atacado durante a patrulha; defendendo.')
+            if not p.free_bags:
+                return self.bags_full(now, nav)
+            if p.free_bags <= self.s.sell_below and self.vendor_problem(nav) is None:
+                # Vai vender com folga: a próxima esfola não se perde por falta de lugar.
+                return self.to_vendor(now, nav, f'Só {p.free_bags} espaço(s) livre(s) na bolsa.')
+            if v.health < s.rest_below:
+                self.rest = Rest(s, now)
+                return self.release(now, 'DESCANSAR', f'Vida {v.health:.0%}: parando para descansar.')
+            if now-self.last_kill > self.s.idle_minutes*60:
+                return self.to_safe(now, nav, f'Nenhum alvo em {self.s.idle_minutes:g} min.', stop_after=True)
+            found = self.check_candidate(now, v, p, nav)
+            if found:
+                return found
+            return self.patrol_step(now, nav)
+
+        return self.result('Estado da rota inválido.', stop=True)
+
+    # ------------------------------------------------------------ patrulha
+    def run_errand(self, now, nav, reason):
+        kind = self.errand
+        if kind == 'safe':
+            return self.to_safe(now, nav, f'{reason} Indo ao ponto seguro.', stop_after=True)
+        info = SERVICES[kind]
+        if self.route.service(kind)[0] is None:
+            return self.result(f'A rota não tem {info["name"]} gravado.', stop=True)
+        if not nav.cap(info['cap']):
+            return self.result(f'Atualize o addon ({info["addon"]}) para usar o {info["name"]}.', stop=True)
+        if not getattr(nav, info['vk']):
+            return self.result(f'{info["name"].capitalize()} sem atalho: no WoW, selecione-o e digite {info["cmd"]}.',
+                               stop=True)
+        self.ending = True
+        return self.to_vendor(now, nav, reason, queue=[kind])
+
+    def start_patrol(self, now, nav, reason, release=False):
+        if self.errand:
+            return self.run_errand(now, nav, reason)
+        self.nav.keep_moving = False
+        pos = self.position(nav)
+        points = [self.point(w) for w in self.route.waypoints]
+        nearest = min(range(len(points)), key=lambda i: distance(pos, points[i]))
+        self.index = nearest
+        self.nav.set_goal(points[nearest], now)
+        self.next_tab = now+self.s.tab_every
+        action = None
+        if release and self.nav.forward:
+            action = self.nav.stop().action
+        return self.go('PATRULHA', now, f'{reason} Patrulhando a partir do ponto {nearest+1}.', action)
+
+    def advance_waypoint(self, now):
+        n = len(self.route.waypoints)
+        if self.route.loop:
+            self.index = (self.index+1) % n
+        else:
+            if not 0 <= self.index+self.direction < n:
+                self.direction *= -1
+            self.index += self.direction
+        self.nav.set_goal(self.point(self.route.waypoints[self.index]), now)
+
+    def patrol_step(self, now, nav):
+        drive = self.nav.step(now, self.position(nav), nav.facing)
+        if drive.status in ('arrived', 'stuck'):
+            self.advance_waypoint(now)
+            if drive.action:
+                return self.result(drive.reason, drive.action)
+            drive = self.nav.step(now, self.position(nav), nav.facing)
+        if drive.action:
+            return self.result(drive.reason, drive.action)
+        if now >= self.next_tab:
+            self.next_tab = now+self.s.tab_every
+            self.tabbed_at = now
+            return self.result(f'Procurando alvo (ponto {self.index+1}/{len(self.route.waypoints)}).', 'next')
+        return self.result(drive.reason)
+
+    def allowed_target(self, v, p, nav, now):
+        if p.flag(32):
+            return False, 'combate'
+        ok, reason = eligibility(p, v, self.s.allow_neutral, self.s.require_known_skin, self.s.level_above)
+        self.candidate_unknown_beast = False
+        if not ok and self.s.require_known_skin and p.known_skin != 1 and nav.creature == 1:
+            # Fera ainda não aprendida: testa uma vez; a primeira esfola ensina o tipo.
+            ok, reason = eligibility(p, v, self.s.allow_neutral, False, self.s.level_above)
+            if ok:
+                self.candidate_unknown_beast = True
+                reason = f'NPC {p.npc_id}: fera ainda não aprendida; lutando para testar a esfola.'
+        if not ok:
+            return False, reason
+        if self.skipped.get(p.token, -1e9) > now-600:
+            return False, 'Alvo já descartado.'
+        if self.s.skip_elites and nav.cap(ns.CLASSIFICATION) and nav.classification in ELITE:
+            return False, 'Elite ou chefe: ignorado.'
+        # (A distância do addon foi removida; desde a 0.7.16 esses bits dizem o que está sob o mouse.)
+        return True, reason
+
+    def check_candidate(self, now, v, p, nav):
+        if self.tabbed_at is None or now-self.tabbed_at > 1.2:
+            return None
+        ok, reason = self.allowed_target(v, p, nav, now)
+        if not ok:
+            self.candidate, self.candidate_frames = None, 0
+            if p.token and reason != 'combate' and self.rejected.get(p.token) != reason:
+                # Registra uma vez por mob o motivo de não atacar (aparece no log de transições).
+                self.rejected[p.token] = reason
+                if len(self.rejected) > 300:
+                    self.rejected.clear()
+                return Decision(self.phase, f'Ignorando NPC {p.npc_id}: {reason}', log=True)
+            return None
+        if self.candidate != p.token:
+            self.candidate, self.candidate_frames = p.token, 0
+        self.candidate_frames += 1
+        if self.candidate_frames < 2:
+            return self.result('Conferindo o alvo encontrado.')
+        self.tabbed_at = None
+        return self.engage(now, reason, defend=False, require_skin=not self.candidate_unknown_beast)
+
+    # ------------------------------------------------------------ luta
+    def new_engagement(self, defend, require_skin=None):
+        settings = AutoSettings(cast_interval=self.s.cast_interval, maximum_session=300,
+                                pull_health=max(.3, min(.95, self.s.survival.rest_below)))
+        if require_skin is None:
+            require_skin = self.s.require_known_skin
+        return AutoPolicy(settings, self.stats, self.s.allow_neutral, bear=True, defend=defend,
+                          require_skin=require_skin and self.s.require_known_skin, level_above=self.s.level_above)
+
+    def engage(self, now, reason, defend, require_skin=None):
+        self.nav.keep_moving = False
+        self.engagement = self.new_engagement(defend, require_skin)
+        self.last_corpse = None
+        self.engaged_at = now
+        drive = self.nav.stop()
+        return self.go('DEFENDER' if defend else 'LUTAR', now, reason+(' Parando para lutar.' if drive.action else ''),
+                       drive.action)
+
+    def defend(self, now, reason):
+        return self.engage(now, reason, defend=True)
+
+    def engage_step(self, now, v, p, nav, combat):
+        eng = self.engagement
+        if p.flag(64) and now-self.engaged_at < .6 and not combat:
+            return self.result('Aguardando parar antes de lutar.')
+        d = eng.step(v, p)
+        searching = eng.phase in ('INIT', 'BUSCA', 'AVALIAR') and combat
+        if searching and not (p.flag(1) and p.flag(2)) and d.action in (None, 'next'):
+            # O Tab só alcança quem está à frente: vira 90° de tempos em tempos.
+            if now-getattr(self, 'last_search_turn', 0) > 1.6 and now-self.engaged_at > 1.0:
+                self.last_search_turn = now
+                return Decision(self.phase, 'Agressor fora da visão; virando para procurar.', 'turn_left:0.50')
+        if eng.corpse is not None:
+            self.last_corpse = eng.corpse
+        corpse = self.last_corpse
+        if eng.completed or (d.stop and corpse is not None and corpse.completed):
+            if corpse is not None:
+                self.kills += len(getattr(corpse, 'done', {})) or 1
+                self.skins += sum(1 for skinned in getattr(corpse, 'done', {}).values() if skinned)
+            else:
+                self.kills += 1
+            self.last_corpse = None
+            self.last_kill = now
+            return self.start_patrol(now, nav, f'Coleta concluída ({self.summary()}).')
+        if eng.phase == 'BUSCA' and not combat:
+            if eng.target:
+                self.skipped[eng.target] = now
+            return self.start_patrol(now, nav, f'Alvo descartado: {d.reason}')
+        if d.stop:
+            if not p.free_bags and combat:
+                return self.defend(now, 'Bolsas cheias, mas ainda atacado: lutando antes de ir ao ponto seguro.')
+            if not p.free_bags:
+                return self.bags_full(now, nav)
+            if combat:
+                return self.defend(now, f'{d.reason} Ainda em combate; defendendo.')
+            if p.token:
+                self.skipped[p.token] = now
+            return self.start_patrol(now, nav, f'Luta encerrada sem coleta: {d.reason}')
+        if now-self.engaged_at > self.s.engage_limit and not combat:
+            if p.token:
+                self.skipped[p.token] = now
+            return self.start_patrol(now, nav, 'Luta/coleta demorou demais; seguindo a rota.')
+        return Decision(self.phase, d.reason, d.action, False)
+
+    # ------------------------------------------------------------ fuga
+    def flee(self, now, nav, reason):
+        if self.engagement is not None and self.engagement.target:
+            self.skipped[self.engagement.target] = now   # não volta no mob do qual fugiu
+        self.engagement = None
+        pos = self.position(nav)
+        route_points = [self.point(w) for w in self.route.waypoints]
+        safe = self.point(self.route.safe)
+        from .navigation import Route
+        temp = Route(waypoints=route_points, safe=safe, loop=self.route.loop)
+        # Perto: linha reta (sem voltar por pontos atrás do inimigo). Longe: pela rota.
+        self.flee_path = [safe] if distance(pos, safe) < 100 else temp.path_to_safe(pos)
+        self.nav.set_goal(self.flee_path[0], now)
+        self.nav.keep_moving = True
+        return self.go('FUGIR', now, reason)
+
+    def keep_running(self, nav):
+        """Depois do ponto seguro, segue reto na direção da fuga (para longe de quem persegue)."""
+        x, y = self.position(nav)
+        return [(x+math.cos(nav.facing)*d, y+math.sin(nav.facing)*d) for d in (35, 70)]
+
+    def flee_step(self, now, v, nav, combat):
+        s = self.s.survival
+        hurt = v.health < s.flee_below+.15
+        if now-self.since > s.flee_timeout*(2 if hurt else 1):
+            if combat:
+                return self.defend(now, 'A fuga não despistou os inimigos; lutando.')
+            self.rest = Rest(s, now)
+            return self.release(now, 'DESCANSAR', 'Fuga encerrada; descansando.')
+        if not combat and now-self.since > 2:
+            # Despistou: para onde estiver e descansa antes de voltar à rota.
+            self.rest = Rest(s, now)
+            return self.release(now, 'DESCANSAR', 'Os inimigos desistiram; descansando.')
+        drive = self.nav.step(now, self.position(nav), nav.facing)
+        if drive.status in ('arrived', 'stuck'):
+            self.flee_path.pop(0)
+            if not self.flee_path:
+                if combat and not hurt:
+                    return self.defend(now, 'No ponto seguro, ainda em combate e com vida suficiente; defendendo.')
+                if combat:
+                    self.flee_path = self.keep_running(nav)
+                    self.nav.set_goal(self.flee_path[0], now)
+                    return self.result('Ainda perseguido e com pouca vida; continuando a correr pela rota.', drive.action)
+                self.rest = Rest(s, now)
+                return self.release(now, 'DESCANSAR', 'Ponto seguro alcançado; descansando.')
+            self.nav.set_goal(self.flee_path[0], now)
+            if drive.action:
+                return self.result(drive.reason, drive.action)
+            drive = self.nav.step(now, self.position(nav), nav.facing)
+        return self.result('Fugindo: '+drive.reason, drive.action)
+
+    # ------------------------------------------------------------ vendedor e banco
+    def services(self):
+        kinds = []
+        if self.s.use_vendor and self.route.vendor is not None:
+            kinds.append('vendor')
+        if self.s.use_mail and getattr(self.route, 'mail', None) is not None:
+            kinds.append('mail')
+        if self.s.use_bank and getattr(self.route, 'bank', None) is not None:
+            kinds.append('bank')
+        return kinds
+
+    def vendor_problem(self, nav):
+        """Motivo para não ir ao vendedor/banco (None = pode ir)."""
+        kinds = self.services()
+        if not kinds:
+            return 'sem vendedor'
+        for kind in kinds:
+            info = SERVICES[kind]
+            if not nav.cap(info['cap']):
+                return f'Atualize o addon ({info["addon"]}) para usar o {info["name"]}.'
+            if not getattr(nav, info['vk']):
+                return f'{info["name"].capitalize()} sem atalho: no WoW, selecione-o e digite {info["cmd"]}.'
+        return self.vendor_failed
+
+    def bags_full(self, now, nav):
+        problem = self.vendor_problem(nav)
+        if problem is None:
+            return self.to_vendor(now, nav, 'Bolsas cheias.')
+        reason = 'Bolsas cheias.' if problem == 'sem vendedor' else f'Bolsas cheias. {problem}'
+        return self.to_safe(now, nav, reason, stop_after=True)
+
+    def to_vendor(self, now, nav, reason, queue=None):
+        from .navigation import Route
+        self.engagement = None
+        pos = self.position(nav)
+        safe = self.point(self.route.safe)
+        temp = Route(waypoints=[self.point(w) for w in self.route.waypoints], safe=safe, loop=self.route.loop)
+        first = [safe] if distance(pos, safe) < 100 else temp.path_to_safe(pos)
+        self.queue = list(queue) if queue else self.services()
+        return self.goto_service(now, first, reason)
+
+    def goto_service(self, now, prefix, reason):
+        kind = self.queue[0]
+        point, path = self.route.service(kind)
+        self.trip = prefix+[self.point(q) for q in path]+[self.point(point)]
+        self.nav.keep_moving = False
+        self.nav.set_goal(self.trip[0], now)
+        return self.go(SERVICES[kind]['go'], now, f'{reason} Indo ao {SERVICES[kind]["name"]}.')
+
+    def trip_step(self, now, v, p, nav, combat):
+        if combat:
+            return self.defend(now, 'Atacado no caminho; defendendo.')
+        going = self.phase != 'VOLTAR PARA A ROTA'
+        label = f'Indo ao {SERVICES[self.queue[0]]["name"]}: ' if going else 'Voltando para a rota: '
+        drive = self.nav.step(now, self.position(nav), nav.facing)
+        if drive.status in ('arrived', 'stuck'):
+            self.trip.pop(0)
+            if not self.trip:
+                if going and self.queue[0] == 'mail':
+                    self.sell = {'kind': 'mail', 'stage': 'clear', 'at': now, 'tries': 0, 'pressed': None,
+                                 'batches': 0, 'free0': p.free_bags}
+                    return self.release(now, 'CORREIO', 'Na caixa de correio; abrindo.')
+                if going:
+                    kind = self.queue[0]
+                    self.sell = {'kind': kind, 'stage': 'target', 'at': now, 'tries': 0, 'pressed': None,
+                                 'free0': p.free_bags}
+                    return self.release(now, SERVICES[kind]['act'], f'Ao lado do {SERVICES[kind]["name"]}; selecionando.')
+                return self.start_patrol(now, nav, f'De volta à rota ({self.summary()}).', release=True)
+            self.nav.set_goal(self.trip[0], now)
+            if drive.action:
+                return self.result(label+drive.reason, drive.action)
+            drive = self.nav.step(now, self.position(nav), nav.facing)
+        return self.result(label+drive.reason, drive.action)
+
+    def craft_ready(self, nav):
+        return (self.s.use_craft and nav.cap(ns.CRAFT) and nav.craft_vk
+                and not nav.craft(ns.NOTHING_TO_CRAFT))
+
+    def craft_done(self, now, note):
+        """Volta para o fim da venda (mesma conferência de bolsas e caminho de volta)."""
+        self.sell = {**self.sell, 'kind': 'vendor', 'stage': 'bags', 'at': now-1.0, 'crafted': True}
+        self.phase = 'VENDER'
+        return self.result(note)
+
+    def craft_step(self, now, v, p, nav, combat):
+        if combat:
+            return self.defend(now, 'Atacado fabricando couro; defendendo.')
+        st = self.sell
+        if st['stage'] == 'open':
+            if nav.craft(ns.CRAFT_OPEN):
+                st.update(stage='make', at=now, seq=nav.craft_seq)
+                return self.result('Couraria aberta; fabricando Light Leather.', 'craft')
+            if st['pressed'] is None or now-st['pressed'] > 2.0:
+                if st['tries'] >= 3:
+                    return self.craft_done(now, 'A janela da Couraria não abriu; seguindo sem fabricar.')
+                st['tries'] += 1
+                st['pressed'] = now
+                return self.result(f'Abrindo a Couraria (tentativa {st["tries"]}).', 'craft')
+            return self.result('Aguardando a janela da Couraria.')
+        if st['stage'] == 'make':
+            if nav.craft_seq != st['seq'] and (nav.craft(ns.CRAFTED) or nav.craft(ns.NOTHING_TO_CRAFT)):
+                self.crafts += 1
+                return self.craft_done(now, 'Light Leather fabricado.')
+            if now-st['at'] > 180:
+                return self.craft_done(now, 'A fabricação não terminou em 3 min; seguindo.')
+            return self.result('Fabricando Light Leather…')
+        return self.craft_done(now, 'Estado inválido na fabricação.')
+
+    def service_finished(self, now, p, kind, note):
+        """Fim de um serviço: segue para o próximo da fila ou volta para a rota."""
+        self.queue.pop(0)
+        point, path = self.route.service(kind)
+        back = [self.point(q) for q in reversed(path)]+[self.point(self.route.safe)]
+        if self.queue:
+            return self.goto_service(now, back, note)
+        if self.ending:
+            return self.go(SERVICES[kind]['name'].upper(), now, f'{note} Sessão encerrada aqui. {self.summary()}.',
+                           stop=True)
+        if p.free_bags <= 1:
+            return self.sell_fail(now, 'As bolsas continuam cheias (só sobrou o que não se vende nem se guarda).')
+        self.trip = back
+        self.nav.set_goal(self.trip[0], now)
+        return self.go('VOLTAR PARA A ROTA', now, f'{note} {p.free_bags} espaços livres; voltando para a rota.')
+
+    def mail_step(self, now, v, p, nav, combat):
+        if combat:
+            return self.defend(now, 'Atacado no correio; defendendo.')
+        st = self.sell
+        if nav.mail(ns.MAIL_ERROR):
+            return self.sell_fail(now, 'O correio falhou: confira o nome com /stf correio Nome Sobrenome no WoW.')
+        if st['stage'] == 'clear':
+            # O macro fechado é /cleartarget: sem alvo, a Tecla de interação pega a caixa de correio.
+            st.update(stage='open', at=now, pressed=None, tries=0)
+            return self.result('Limpando o alvo para a Tecla de interação achar a caixa.', 'mail')
+        if st['stage'] == 'open':
+            if nav.mail(ns.MAIL_OPEN):
+                st.update(stage='send', at=now, seq=nav.mail_seq, pressed=None)
+                return self.result('Correio aberto; enviando couro e tecido.')
+            if st['pressed'] is None or now-st['pressed'] > 1.5:
+                # Tenta de frente; se não abrir, vira um pouco para cada lado (leque cada vez maior).
+                sweep = [None, 'turn_left:0.12', 'turn_right:0.24', 'turn_left:0.36', 'turn_right:0.48',
+                         'turn_left:0.60']
+                if st['tries'] >= len(sweep):
+                    return self.sell_fail(now, 'Não consegui abrir a caixa de correio (grave o ponto bem em frente a ela).')
+                turn = sweep[st['tries']]
+                if turn and not st.get('turned'):
+                    st['turned'] = True
+                    return self.result('A caixa não abriu; virando um pouco.', turn)
+                st.update(turned=False, tries=st['tries']+1, pressed=now)
+                return self.result(f'Abrindo a caixa de correio (tentativa {st["tries"]}).', 'interact')
+            return self.result('Aguardando a caixa de correio abrir.')
+        if st['stage'] == 'send':
+            if nav.mail(ns.MAIL_DONE):
+                self.mails += 1
+                return self.service_finished(now, p, 'mail', 'Couro enviado pelo correio.')
+            if st['pressed'] is None or (nav.mail_seq != st['seq'] and not nav.mail(ns.MAIL_SENDING)):
+                if st['batches'] >= 12:
+                    return self.sell_fail(now, 'Muitos envios seguidos; parado no correio.')
+                st.update(batches=st['batches']+1, pressed=now, seq=nav.mail_seq)
+                return self.result(f'Enviando pelo correio (envio {st["batches"]}).', 'mail')
+            if now-st['pressed'] > 15:
+                return self.sell_fail(now, 'O envio pelo correio não respondeu em 15 s.')
+            return self.result('Aguardando o correio confirmar o envio.')
+        return self.sell_fail(now, 'Estado inválido no correio.')
+
+    def sell_fail(self, now, reason):
+        self.vendor_failed = reason
+        name = SERVICES[self.sell['kind']]['name'] if self.sell else 'vendedor'
+        return self.go(name.upper(), now, f'{reason} Parado no {name}. {self.summary()}.', stop=True)
+
+    def sell_step(self, now, v, p, nav, combat):
+        if combat:
+            return self.defend(now, 'Atacado no NPC; defendendo.')
+        st = self.sell
+        kind = st['kind']
+        info = SERVICES[kind]
+        state = nav.vendor if kind == 'vendor' else nav.bank
+        seq = nav.vendor_seq if kind == 'vendor' else nav.bank_seq
+        if state(ns.SELL_BLOCKED if kind == 'vendor' else ns.BANK_BLOCKED):
+            return self.sell_fail(now, f'O WoW bloqueou o addon no {info["name"]}.')
+        if st['stage'] == 'target':
+            # Só aceita o alvo depois de apertar o macro: o alvo amigável anterior pode ser o outro NPC.
+            if st['pressed'] is not None and now-st['pressed'] > .3 and p.flag(1) and not p.flag(2) and not p.flag(4):
+                st.update(stage='open', at=now, tries=0)
+                return self.result(f'{info["name"].capitalize()} selecionado; abrindo a janela.', 'interact')
+            if st['pressed'] is None or now-st['pressed'] > 1.2:
+                if st['tries'] >= 3:
+                    return self.sell_fail(now, f'Não consegui selecionar o {info["name"]} (confira {info["cmd"]} no WoW).')
+                st['tries'] += 1
+                st['pressed'] = now
+                return self.result(f'Selecionando o {info["name"]} (tentativa {st["tries"]}).', info['action'])
+            return self.result(f'Aguardando o {info["name"]} ficar selecionado.')
+        if st['stage'] == 'open':
+            if state(ns.MERCHANT_OPEN if kind == 'vendor' else ns.BANK_OPEN):
+                st.update(stage='working', at=now, seq=seq)
+                return self.result(f'Janela aberta; o addon está {info["doing"]}.')
+            if now-st['at'] > 6 and st['tries'] < 1:
+                st.update(tries=1, at=now)
+                return self.result('A janela não abriu; tentando de novo.', 'interact')
+            if now-st['at'] > 6:
+                return self.sell_fail(now, f'A janela do {info["name"]} não abriu (confira a tecla de Interagir com o alvo).')
+            return self.result(f'Aguardando a janela do {info["name"]} abrir.')
+        if st['stage'] == 'working':
+            finished = state(ns.SOLD if kind == 'vendor' else ns.DEPOSITED) and seq != st['seq']
+            if kind == 'vendor' and not nav.vendor(ns.AUTO_SELL):
+                finished = True
+            if finished:
+                if kind == 'bank' and nav.bank(ns.BANK_FULL):
+                    return self.sell_fail(now, 'O banco está cheio.')
+                st.update(stage='bags', at=now, sold=nav.sold_count)
+                if kind == 'vendor':
+                    self.sales += 1
+                else:
+                    self.deposits += 1
+                return self.result(f'{info["done"]}; conferindo as bolsas.')
+            if now-st['at'] > 40:
+                return self.sell_fail(now, f'O {info["name"]} não terminou em 40 s.')
+            return self.result(f'{info["doing"].capitalize()}…')
+        if st['stage'] == 'bags':
+            if now-st['at'] < 1.0:
+                return self.result('Aguardando as bolsas atualizarem.')
+            if kind == 'vendor' and not st.get('crafted') and self.craft_ready(nav):
+                self.sell = {**st, 'kind': 'craft', 'stage': 'open', 'at': now, 'tries': 0, 'pressed': None,
+                             'seq': nav.craft_seq}
+                return self.go('FABRICAR', now, 'Fabricando Light Leather com os Ruined Leather Scraps.')
+            self.queue.pop(0)
+            point, path = self.route.service(kind)
+            back = [self.point(q) for q in reversed(path)]+[self.point(self.route.safe)]
+            if kind == 'vendor' and not st['sold'] and p.free_bags <= st['free0'] and p.free_bags <= self.s.sell_below:
+                if self.queue:
+                    return self.goto_service(now, back, 'O vendedor não vendeu nada.')
+                # Sem isso ele voltaria aqui logo em seguida (86 idas seguidas no teste de 22/11).
+                return self.sell_fail(now, 'Nada foi vendido e as bolsas continuam cheias (se havia itens cinzas, atualize o addon).')
+            if self.queue:
+                return self.goto_service(now, back, f'{info["done"]}.')
+            if self.ending:
+                return self.go(info['name'].upper(), now,
+                               f'{info["done"]}. Sessão encerrada aqui. {self.summary()}.', stop=True)
+            if p.free_bags <= 1:
+                return self.sell_fail(now, 'As bolsas continuam cheias (só sobrou o que não se vende nem se guarda).')
+            self.trip = back
+            self.nav.set_goal(self.trip[0], now)
+            return self.go('VOLTAR PARA A ROTA', now, f'{info["done"]}. {p.free_bags} espaços livres; voltando para a rota.')
+        return self.sell_fail(now, 'Estado inválido no NPC.')
+
+    def to_safe(self, now, nav, reason, stop_after=False):
+        self.after_safe = reason
+        self.engagement = None
+        decision = self.flee(now, nav, reason+' Voltando ao ponto seguro.')
+        self.phase = 'VOLTAR AO PONTO SEGURO'
+        return Decision(self.phase, decision.reason, decision.action, False)
+
+    def safe_step(self, now, v, nav, combat):
+        if combat:
+            return self.defend(now, 'Atacado no caminho; defendendo.')
+        drive = self.nav.step(now, self.position(nav), nav.facing)
+        if drive.status in ('arrived', 'stuck'):
+            self.flee_path.pop(0)
+            if not self.flee_path:
+                drive = self.nav.stop()
+                return self.go('PONTO SEGURO', now, f'{self.after_safe} Parado no ponto seguro. {self.summary()}.',
+                               drive.action, stop=True)
+            self.nav.set_goal(self.flee_path[0], now)
+        return self.result('Indo ao ponto seguro: '+drive.reason, drive.action)

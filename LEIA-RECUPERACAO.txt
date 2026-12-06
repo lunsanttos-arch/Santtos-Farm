@@ -1,0 +1,15 @@
+SanTTos Farm 0.9.2 - copia de recuperacao (06/12/2026)
+
+Esta pasta tem o programa completo na versao mais nova (0.9.2, addon 0.7.17):
+farm de couro, pesca, menu de entrada, aba Addon, icone e SanTTos Farm.exe.
+data/profile.json traz as suas configuracoes (teclas, regioes, rota, pesca, pasta do WoW).
+
+Como usar:
+1. Extraia a pasta SanTTos-Farm em Documentos.
+2. Abra o "SanTTos Farm.exe". Na primeira vez ele instala o Python e as bibliotecas.
+3. Aba Addon > Instalar/Atualizar addon (escolha o Wow.exe se pedir) e /reload no WoW.
+
+O que NAO estava na copia e precisa refazer:
+- A rota gravada (data/rotas/rota-1.json): grave a rota de novo na aba Farm.
+- Os guias GUIA-DRUIDA-INICIANTE.md e GUIA-URSO-MACRO.md, DEMONSTRACAO.bat e LICENSE.
+- Estatisticas antigas e logs (nao fazem falta para funcionar).

@@ -1,0 +1,50 @@
+{
+  "size": [
+    1642,
+    773
+  ],
+  "markers": {
+    "dead": {
+      "box": [
+        1045,
+        514,
+        1092,
+        529
+      ],
+      "template": "skin-dead.png",
+      "threshold": 0.88,
+      "search_padding": [
+        3,
+        3
+      ]
+    },
+    "skinnable": {
+      "box": [
+        1477,
+        711,
+        1546,
+        728
+      ],
+      "template": "skin-skinnable.png",
+      "threshold": 0.88,
+      "search_padding": [
+        180,
+        45
+      ]
+    },
+    "loot_open": {
+      "box": [
+        840,
+        235,
+        884,
+        253
+      ],
+      "template": "skin-loot_open.png",
+      "threshold": 0.88,
+      "search_padding": [
+        260,
+        160
+      ]
+    }
+  }
+}

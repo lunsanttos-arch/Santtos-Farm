@@ -1,0 +1,113 @@
+SanTTos Farm 0.9.0 - MENU DE ENTRADA
+
+Abra pelo "SanTTos Farm.exe" (ou INICIAR.bat). Na primeira vez ele oferece
+um atalho na area de trabalho. O app mostra "Qual farm vamos fazer?":
+- Farm de couro: as abas de sempre (Farm, Preparar, Avancado).
+- Pesca: so a aba Pesca.
+Para trocar de farm, clique em "Inicio" no alto. Com um farm rodando,
+pare (F8) antes de abrir outro. Mineracao e Herbalismo aparecem como "em breve".
+
+
+SanTTos Farm 0.8.0 - PESCA (novo)
+
+Aba "Pesca" no mesmo app (INICIAR.bat). O addon nao mudou: nao precisa reinstalar.
+1. No WoW: vara equipada, Pesca numa tecla da barra (ex.: 0), Saque automatico,
+   beira da agua sem mobs, camera em primeira pessoa (roda do mouse ate o fim).
+2. Na aba Pesca: digite a tecla e clique em "Ensaio" (lanca 1 vez sem clicar).
+3. Ensaio OK -> "Pescar em 5 s". Nao mexa no mouse. F8 para tudo.
+Detalhes em GUIA-PESCA.md.
+
+
+SanTTos Farm 0.7.0 - Rota completa
+
+ATUALIZE O ADDON (obrigatorio nesta versao)
+Preparar > Instalar / atualizar addon > selecione o Wow.exe da pasta _forever_.
+Feche e abra o WoW. A faixa colorida ganha uma 4a linha (posicao e direcao).
+
+NO WOW, CONFIRA OS ATALHOS
+Andar para frente = W, Virar a esquerda = A, Virar a direita = D (teclas simples).
+Continuam: F Interagir com alvo, Tab Proximo inimigo, S Andar para tras,
+Target Last Target numa tecla livre (recomendado), Click to Move e Saque automatico.
+
+ABA ROTA
+1. Gravar: clique em Gravar, volte ao WoW e ande pelo caminho do farm.
+   Termine perto do inicio. Fique num lugar sem mobs e clique em Ponto seguro aqui.
+   Clique em Salvar rota.
+2. Sobrevivencia: teclas de pocao, cura (opcional) e comida; limites de vida.
+3. Rodar: escolha a rota, entre na Forma de Urso perto dela e clique em Iniciar.
+   Na primeira vez o personagem anda uns 4 s em duas direcoes para calibrar.
+O app patrulha, aperta Tab para achar mobs, luta, saqueia, esfola e segue.
+Vida baixa em combate: pocao; abaixo do limite: foge ao ponto seguro.
+Fora de combate com vida baixa: cura/come e volta a rota. Bolsas cheias ou
+fim da sessao: volta ao ponto seguro e para. Morte: para. F8 para tudo.
+
+RENDIMENTO: depois de esfolar alguns mobs, digite /reload no WoW e clique em
+"Ver o que cada mob rende" na aba Rota.
+
+
+SanTTos Farm 0.6.9 - Varios agressores + simulador + log de transicoes
+
+NOVIDADES 0.6.9 (detalhes em NOTAS-0.6.9.md)
+- Tres ou mais mobs: o Urso luta com cada agressor e coleta os corpos que o
+  jogo permite reselecionar (alvo atual, ultimo alvo e foco).
+- Mob que chega durante o saque/esfola: o app guarda o corpo, luta e volta.
+- GUID indisponivel em combate nao para mais o farm continuo.
+- Mob que some vivo (evade): o farm continuo segue para outro NPC.
+- Cada mudanca de estado vai para o log e para o diagnostico.
+- SIMULAR.bat roda 16 situacoes simuladas sem abrir o WoW.
+- O addon nao mudou: nao precisa reinstalar.
+
+HISTORICO 0.6.8 - Seguir alvo + loot + Skinning
+
+ATUALIZAR
+Feche o app e substitua os arquivos da pasta SanTTos-Farm pelos deste ZIP.
+Mantenha sua pasta data. Abra INICIAR.bat.
+Em Preparar, clique em Instalar / atualizar addon e selecione Wow.exe.
+Feche e abra o WoW para carregar SanTTos Farm Telemetry 0.6.8.
+
+DOIS MOBS
+No perfil Urso, deixe o primeiro alvo selecionado. Se o combate continuar
+depois de sua morte, o app procura um segundo NPC que ja esteja atacando voce.
+Apos matar os dois, saqueia o segundo e volta ao primeiro para saquear e
+esfolar cada corpo elegivel. F8 interrompe.
+Para guardar o primeiro cadaver, associe Focus Target e Target Focus a teclas
+simples livres e deixe o foco livre. Sem esses atalhos, o app tenta voltar com
+Target Last Target. Se o jogo perder a selecao, o painel avisa e aguarda 8 s
+para voce selecionar o primeiro corpo.
+
+FARM CONTINUO
+Use Farm de couro - continuo. Tab seleciona outro alvo, F aproxima e a macro ataca.
+O addon reconhece um NPC vivo do tipo ja esfolado mesmo quando muda o nivel.
+
+O QUE MUDA
+- Se o combate com o mesmo alvo comecar durante a aproximacao, o Urso passa
+  para a macro mesmo quando o addon perde temporariamente a leitura de movimento.
+- Opcional: associe Target Last Target a uma tecla simples livre para recuperar
+  a selecao perdida. O saque exige a confirmacao do mesmo cadaver.
+- A aproximacao renova Interact With Target a cada 1 s enquanto voce se move.
+  Isso pede ao jogo o destino atual do mesmo mob em vez de usar um unico toque.
+- O perfil Urso tambem reajusta a aproximacao durante a luta quando voce
+  esta se movendo ou o alvo fica sem perder vida por pelo menos 2 s.
+- Ao parar junto ao cadaver, tenta abrir o saque novamente quando necessario.
+  Nao repete interacoes durante conjuracao ou com a janela de loot aberta.
+- O estado de combate confirmado pelo addon tem prioridade sobre o icone
+  visual. Um icone desatualizado nao bloqueia a coleta por si so.
+- Loot confirmado no primeiro quadro da morte nao e descartado.
+- Se o jogo disser que ainda restam itens no corpo, volta ao saque antes
+  de tentar Skinning novamente.
+
+TESTAR
+1. Confira Perfil: Urso / macro e Tecla do ataque / macro: sua tecla (5).
+2. Escolha Combate + loot + esfola - um alvo.
+3. Com espaco nas bolsas, entre no Urso e selecione um mob proximo andando.
+4. Verificar ciclo -> Iniciar ciclo. Volte ao WoW nas contagens.
+5. Acompanhe aproximacao -> combate -> saque -> esfola -> CONCLUIDO.
+
+F = Interact With Target, S = Move Backward, Click to Move e Auto Loot
+continuam necessarios. F8 interrompe.
+
+O modo Farm de couro - continuo usa a mesma coleta no perfil Urso, e so
+procura outro mob apos confirmar Skinning e os materiais.
+
+Se parar, use Ver / copiar diagnostico. O painel com Copiar texto e Salvar
+texto continua disponivel. Veja GUIA-URSO-MACRO.md e RESULTADOS-DOS-TESTES.md.

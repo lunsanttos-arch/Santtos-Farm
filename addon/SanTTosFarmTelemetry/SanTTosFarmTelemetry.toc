@@ -1,0 +1,7 @@
+## Interface: 16001
+## Title: SanTTos Farm Telemetry
+## Notes: Leitura de NPC, movimento, saque e conjuracoes para o SanTTos Farm.
+## Author: SanTTos
+## Version: 0.7.17
+## SavedVariablesPerCharacter: SanTTosFarmDB
+Telemetry.lua

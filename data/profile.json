@@ -1,0 +1,193 @@
+{
+  "version": 4,
+  "class": "druid",
+  "profession": "Skinning",
+  "level_at_setup": 2,
+  "regions": {
+    "health": {
+      "box": [
+        514,
+        775,
+        638,
+        791
+      ],
+      "kind": "color",
+      "hue": 0.2910420939145506,
+      "saturation": 0.7697858436362279,
+      "value": 0.5677740526262318,
+      "template": "",
+      "threshold": 0.94,
+      "baseline": 0.75
+    },
+    "energy": {
+      "box": [
+        516,
+        789,
+        640,
+        804
+      ],
+      "kind": "color",
+      "hue": 0.6004860917378211,
+      "saturation": 0.9495842008529827,
+      "value": 0.7190000343394801,
+      "template": "",
+      "threshold": 0.94,
+      "baseline": 0.4666666666666667
+    },
+    "target": {
+      "box": [
+        1282,
+        776,
+        1406,
+        789
+      ],
+      "kind": "color",
+      "hue": 0.2909703356317243,
+      "saturation": 0.7626303652436908,
+      "value": 0.5793238674780257,
+      "template": "",
+      "threshold": 0.94,
+      "baseline": 0.9230769230769231
+    },
+    "hostile": {
+      "box": [
+        1281,
+        754,
+        1407,
+        776
+      ],
+      "kind": "color",
+      "hue": 0.01379273272811728,
+      "saturation": 0.9272965727293944,
+      "value": 0.33306930693069303,
+      "template": "",
+      "threshold": 0.94,
+      "baseline": 0.7272727272727273
+    },
+    "combat": {
+      "box": [
+        485,
+        786,
+        516,
+        813
+      ],
+      "kind": "template",
+      "hue": 0.0,
+      "saturation": 0.4,
+      "value": 0.5,
+      "template": "combat.png",
+      "threshold": 0.94,
+      "baseline": 0.5
+    }
+  },
+  "keys": {
+    "attack": "5"
+  },
+  "policy": {
+    "cast_interval": 1.0,
+    "minimum_mana": 0.15
+  },
+  "geometry": [
+    0,
+    0,
+    1920,
+    1080
+  ],
+  "targeting": {
+    "attack_neutral": false
+  },
+  "skinning": {
+    "size": [
+      1920,
+      1080
+    ],
+    "markers": {
+      "dead": {
+        "box": [
+          1324,
+          775,
+          1366,
+          791
+        ],
+        "template": "skin-dead.png",
+        "threshold": 0.88,
+        "search_padding": [
+          3,
+          3
+        ]
+      },
+      "skinnable": {
+        "box": [
+          1725,
+          973,
+          1790,
+          989
+        ],
+        "template": "skin-skinnable.png",
+        "threshold": 0.88,
+        "search_padding": [
+          180,
+          45
+        ]
+      },
+      "loot_open": {
+        "box": [
+          226,
+          524,
+          267,
+          540
+        ],
+        "template": "skin-loot_open.png",
+        "threshold": 0.88,
+        "search_padding": [
+          260,
+          160
+        ]
+      }
+    }
+  },
+  "automatic": {
+    "reserve": 0.25,
+    "initial_cost": 0.3,
+    "margin": 0.1,
+    "pull_health": 0.85,
+    "cast_interval": 1.0,
+    "maximum_session": 60.0
+  },
+  "combat_mode": "bear",
+  "operation": "farm",
+  "combat_profile_version": 1,
+  "wow_dir": "C:\\Program Files (x86)\\World of Warcraft\\_forever_",
+  "route": {
+    "potion_key": "0",
+    "potion_below": "45",
+    "flee_below": "35",
+    "flee_enabled": true,
+    "heal_key": "8",
+    "food_key": "9",
+    "rest_below": "60",
+    "rest_until": "95",
+    "max_hours": "6.0",
+    "require_known_skin": true,
+    "skip_elites": true,
+    "route": "rota-1",
+    "attack_neutral": false,
+    "level_above": "2",
+    "use_vendor": true,
+    "use_bank": false,
+    "sell_below": "1",
+    "sell_at_end": true,
+    "use_craft": true,
+    "use_mail": false
+  },
+  "fishing": {
+    "fish_key": "=",
+    "sensitivity": "0,62",
+    "max_hours": "2",
+    "stop_free_slots": "1",
+    "stop_on_combat": true,
+    "save_images": true,
+    "area": null
+  },
+  "last_farm": "pesca"
+}

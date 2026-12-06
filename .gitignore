@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+data/
+
+# copia no GitHub
+__pycache__/
+.pytest_cache/
+data/session.log*
+data/pesca-*.png
+data/diagnostico.json
+data/telemetry-*
+data/erro-ao-abrir.txt
+data/atalho-perguntado.txt
+instalacao.log
