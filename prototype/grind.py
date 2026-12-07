@@ -33,6 +33,7 @@ SERVICES = {
 SERVICES['craft'] = {'name': 'vendedor', 'cmd': '/stf couro', 'action': 'craft'}
 SERVICES['mail'] = {'name': 'correio', 'go': 'IR AO CORREIO', 'act': 'CORREIO', 'cmd': '/stf correio Nome Sobrenome',
                     'action': 'mail', 'cap': ns.MAIL, 'vk': 'mail_vk', 'addon': '0.7.13'}
+UNREADABLE_GRACE = 4.0   # segundos tolerados com a barra de vida ilegível
 TRIP_PHASES = ('IR AO VENDEDOR', 'IR AO BANCO', 'IR AO CORREIO', 'VOLTAR PARA A ROTA')
 SERVICE_PHASES = ('VENDER', 'GUARDAR NO BANCO', 'FABRICAR', 'CORREIO')
 
@@ -73,6 +74,7 @@ class GrindPolicy:
         self.route = route
         # 03/12: botões "Ir ao ponto seguro / vendedor / correio / banco": vai, faz o serviço e para lá.
         self.errand = errand
+        self.unreadable_since = None   # 06/12: leitura ruim por um instante não para mais a rota
         self.s = settings or GrindSettings()
         self.s.validate()
         self.stats = stats if stats is not None else {}
@@ -149,8 +151,18 @@ class GrindPolicy:
             return self.result('Posição/direção indisponíveis. Atualize o addon para 0.7.0 e reinicie o WoW.', stop=True)
         if nav.cap(ns.DEATH) and nav.flag(ns.DEAD):
             return self.go('MORTO', now, 'O personagem morreu. A rota parou; recupere o corpo manualmente.', stop=True)
-        if not v.valid or not v.focused or not v.geometry_ok or v.health is None:
-            return self.result('Leitura inválida ou o WoW perdeu o foco.', stop=True)
+        if not v.focused or not v.geometry_ok:
+            return self.result('O WoW perdeu o foco ou a janela mudou de tamanho.', stop=True)
+        if not v.valid or v.health is None:
+            # Algo passou por cima da barra de vida (brilho, texto, cursor) por um instante.
+            # Espera a barra voltar sem apertar nada; só para se o problema continuar.
+            if self.unreadable_since is None:
+                self.unreadable_since = now
+            if now-self.unreadable_since < UNREADABLE_GRACE:
+                return self.result('Barra de vida ilegível por um instante; aguardando ela voltar.')
+            return self.result(f'Barra de vida ilegível há mais de {UNREADABLE_GRACE:.0f} s. '
+                               'Confira se algo cobre a barra ou ajuste-a em Preparar.', stop=True)
+        self.unreadable_since = None
         if not (nav.forward_vk and nav.turn_left_vk and nav.turn_right_vk):
             return self.result('Associe teclas a Andar para frente, Virar à esquerda e Virar à direita no WoW.', stop=True)
         if (self.route.map_id and nav.map_id and nav.map_id != self.route.map_id

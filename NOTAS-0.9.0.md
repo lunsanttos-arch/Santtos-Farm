@@ -88,3 +88,9 @@
 - Farm de couro com uma aba só (igual à Pesca). "Preparar" e "Avançado" saíram da barra de cima.
 - Para abrir: no cartão "1 Antes de começar" do Farm há os botões "Preparar (jogo e barras)" e "Teste sem rota e diagnóstico".
 - Nessas telas, "← Voltar para o Couro" no topo leva de volta ao Farm.
+
+## 0.9.5
+
+- Couro: o farm não para mais do nada quando a barra de vida fica ilegível por um instante (acontecia ao entrar em luta, com o WoW em foco).
+- Agora ele espera até 4 s a barra voltar. Só para se ela continuar ilegível, com a mensagem "Barra de vida ilegível há mais de 4 s".
+- Perder o foco do WoW ou mudar o tamanho da janela continua parando na hora.

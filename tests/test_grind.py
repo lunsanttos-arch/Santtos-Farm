@@ -152,3 +152,37 @@ class FieldFeedbackTests(unittest.TestCase):
         self.assertIn(1, r.skinned)                      # fera nova: testada e esfolada
         self.assertNotIn(2, [t for _, a, t in r.actions if a in ('attack', 'interact')])
         self.assertIn(4000, w.known)                     # aprendeu o tipo
+
+
+class FlickeringBar(World):
+    """A barra de vida some da leitura em certos momentos (brilho, texto por cima)."""
+    def __init__(self, *a, blank=(), **k):
+        super().__init__(*a, **k)
+        self.blank = blank
+
+    def observation(self):
+        from dataclasses import replace
+        v = super().observation()
+        if any(start <= self.now < end for start, end in self.blank):
+            return replace(v, health=None, valid=False,
+                           errors=('Vida não reconhecida; personagem morto, barra ausente ou calibração incompatível.',))
+        return v
+
+
+class UnreadableBarTests(unittest.TestCase):
+    """06/12: o farm parava sozinho quando a barra de vida falhava por um único quadro."""
+    def play(self, blank):
+        w = FlickeringBar(four(), SimConfig(tab_cone=1.2), target=0, blank=blank)
+        policy = GrindPolicy(route(), GrindSettings(survival=SurvivalSettings(potion_key='7', food_key='8')))
+        return run(policy, w, limit=150), policy
+
+    def test_short_glitches_do_not_stop_the_route(self):
+        r, policy = self.play([(5.0, 5.2), (12.0, 13.5), (30.0, 30.4), (45.0, 47.0)])
+        self.assertFalse(r.final.stop, r.final.reason)
+        self.assertEqual(r.skinned, {1, 2, 3, 4})
+
+    def test_bar_gone_for_good_still_stops_with_a_clear_reason(self):
+        r, policy = self.play([(8.0, 999.0)])
+        self.assertTrue(r.final.stop)
+        self.assertIn('Barra de vida ilegível', r.final.reason)
+        self.assertLess(r.elapsed, 8.0+6.0)
