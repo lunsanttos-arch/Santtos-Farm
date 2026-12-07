@@ -480,9 +480,32 @@ class FakeWindows:
         self.world.click(x, y)
 
 
+class StolenFocusWindows(FakeWindows):
+    """07/12: outra janela rouba a frente em alguns momentos; activate() traz o WoW de volta."""
+    def __init__(self, world, steals=()):
+        super().__init__(world)
+        self.steals, self.back_until, self.activations = list(steals), None, 0
+
+    def focused(self, hwnd):
+        if self.steals and self.world.now >= self.steals[0]:
+            self.steals.pop(0)
+            self.back_until = self.world.now + 1.5     # o Windows demora um pouco para liberar
+        return self.back_until is None
+
+    def is_window(self, hwnd): return True
+    def foreground_title(self): return 'Discord'
+    def foreground_is_own(self): return False
+
+    def activate(self, hwnd):
+        self.activations += 1
+        if self.back_until is not None and self.world.now >= self.back_until:
+            self.back_until = None
+        return self.back_until is None
+
+
 class FishEndToEndTests(unittest.TestCase):
-    def run_world(self, world, limit, dry_run=False):
-        api = FakeWindows(world)
+    def run_world(self, world, limit, dry_run=False, api=None):
+        api = api or FakeWindows(world)
 
         class FiniteEvent(threading.Event):
             def wait(self, timeout=None):
@@ -506,7 +529,8 @@ class FishEndToEndTests(unittest.TestCase):
                 def __exit__(self, *a): pass
             with patch.dict('sys.modules', {'mss': SimpleNamespace(mss=Screen)}), \
                     patch('prototype.fishui.time.monotonic', side_effect=lambda: world.now), \
-                    patch('prototype.fishing.time.monotonic', side_effect=lambda: world.now):
+                    patch('prototype.fishing.time.monotonic', side_effect=lambda: world.now), \
+                    patch('prototype.focus.time.monotonic', side_effect=lambda: world.now):
                 run_fishing(app, 1, profile, panel, dry_run)
             images = sorted(p.name for p in data.glob('*.png'))
         return api, list(app.events.queue), panel, images
@@ -526,6 +550,14 @@ class FishEndToEndTests(unittest.TestCase):
         self.assertEqual([e for e in events if e[0] == 'end'], [])
         self.assertGreaterEqual(world.caught, 3)
         self.assertEqual(panel.live['summary']['cliques_sem_peixe'], 0)
+
+    def test_other_window_in_front_does_not_stop_fishing(self):
+        world = FishWorld()
+        api = StolenFocusWindows(world, steals=[8.0, 25.0, 40.0])
+        api, events, panel, images = self.run_world(world, 70, api=api)
+        self.assertEqual([e for e in events if e[0] == 'end'], [])
+        self.assertGreaterEqual(api.activations, 3)
+        self.assertGreaterEqual(world.caught, 3)
 
     def test_click_goes_where_the_bobber_is_during_the_bite(self):
         # Log de 06/12: na fisgada a boia desce 30-50 px; clicar onde ela boiava erra.

@@ -27,6 +27,10 @@ def parse_key(value):
     return KEYS[value]
 
 
+
+class FocusLost(RuntimeError):
+    """O WoW saiu da frente. Não encerra o farm: o FocusKeeper traz a janela de volta."""
+
 class Windows:
     def __init__(self):
         if os.name != "nt":
@@ -74,6 +78,22 @@ class Windows:
         self.user.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]
         self.user.EnumWindows(callback_type(callback), 0)
         return result
+
+    def guard(self, hwnd, stop_event):
+        """Antes de cada tecla/clique: F8 ou Parar encerram; foco perdido só adia o comando."""
+        if stop_event.is_set() or self.emergency():
+            raise RuntimeError("Comando cancelado: F8 ou parada.")
+        if not self.focused(hwnd):
+            raise FocusLost("O WoW saiu da frente; comando adiado.")
+
+    def foreground_is_own(self):
+        """A janela da frente é o próprio SanTTos Farm (ex.: indo clicar em Parar)?"""
+        hwnd = self.user.GetForegroundWindow()
+        if not hwnd:
+            return False
+        pid = wintypes.DWORD()
+        self.user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        return pid.value == os.getpid()
 
     def activate(self, hwnd):
         """Traz o WoW para a frente (restaura se minimizado). Devolve se conseguiu."""
@@ -153,8 +173,7 @@ class Windows:
 
     def tap(self, key, hwnd, stop_event):
         vk = parse_key(key)
-        if stop_event.is_set() or self.emergency() or not self.focused(hwnd):
-            raise RuntimeError("Comando cancelado: F8, parada ou perda de foco.")
+        self.guard(hwnd, stop_event)
         if any(self.user.GetAsyncKeyState(modifier) & 0x8000 for modifier in (0x10, 0x11, 0x12, 0x5B, 0x5C)):
             raise RuntimeError("Modificador de teclado pressionado; sessão interrompida.")
         self._key(vk)
@@ -168,8 +187,7 @@ class Windows:
     def key_down(self, key, hwnd, stop_event):
         """Segura uma tecla (andar para frente). release() solta tudo ao parar."""
         vk = parse_key(key)
-        if stop_event.is_set() or self.emergency() or not self.focused(hwnd):
-            raise RuntimeError("Comando cancelado: F8, parada ou perda de foco.")
+        self.guard(hwnd, stop_event)
         if vk not in self.held:
             self._key(vk)
             self.held.add(vk)
@@ -185,8 +203,7 @@ class Windows:
     def hold(self, key, seconds, hwnd, stop_event):
         """Segura por um tempo curto (virar). Máximo 0,8 s."""
         vk = parse_key(key)
-        if stop_event.is_set() or self.emergency() or not self.focused(hwnd):
-            raise RuntimeError("Comando cancelado: F8, parada ou perda de foco.")
+        self.guard(hwnd, stop_event)
         self._key(vk)
         self.held.add(vk)
         try:
@@ -283,16 +300,14 @@ class Windows:
     def click_at(self, hwnd, x, y, stop_event, settle=.07):
         """Pesca: leva o mouse até a boia e dá um clique direito.
         settle=0 quando o mouse já está parado ali (puxada mais rápida)."""
-        if stop_event.is_set() or self.emergency() or not self.focused(hwnd):
-            raise RuntimeError("Clique cancelado: parada, F8 ou perda de foco.")
+        self.guard(hwnd, stop_event)
         point = self.move_cursor(hwnd, x, y)
         if settle:
             stop_event.wait(settle)
         self.right_click(hwnd, point, stop_event)
 
     def right_click(self, hwnd, expected_cursor, stop_event):
-        if stop_event.is_set() or self.emergency() or not self.focused(hwnd):
-            raise RuntimeError("Clique cancelado: parada, F8 ou perda de foco.")
+        self.guard(hwnd, stop_event)
         if any(self.user.GetAsyncKeyState(key) & 0x8000 for key in (0x01, 0x02, 0x10, 0x11, 0x12, 0x5B, 0x5C)):
             raise RuntimeError("Solte os botões do mouse e modificadores antes do teste.")
         current = self.cursor_position(hwnd)

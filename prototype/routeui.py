@@ -1,5 +1,7 @@
 """Aba Rota: gravar caminho, ponto seguro, sobrevivência, rodar a rota e rendimento."""
 from dataclasses import asdict
+from .focus import FocusKeeper
+from .windows import FocusLost
 import json
 from pathlib import Path
 import threading
@@ -96,6 +98,10 @@ def _run_grind(app, hwnd, profile, route_path, errand=None):
             'heal': settings.survival.heal_key, 'food': settings.survival.food_key}
     packet = base = nav = None
     errors_since = None
+    keeper = FocusKeeper(app, hwnd)
+    def lost_focus():
+        app.windows_api.release()
+        policy.nav.forward = False
     app.log.info(json.dumps({'event': 'route_start', 'route': route.name, 'points': len(route.waypoints),
                              'amarelos': settings.allow_neutral, 'niveis_acima': settings.level_above,
                              'so_couro_conhecido': settings.require_known_skin}, ensure_ascii=False))
@@ -105,16 +111,10 @@ def _run_grind(app, hwnd, profile, route_path, errand=None):
             while not app.stop_event.is_set():
                 if app.windows_api.emergency():
                     raise RuntimeError('Rota interrompida pelo F8.')
-                if not app.windows_api.focused(hwnd):
-                    # 07/12: separado do F8 e com o nome da janela que roubou o foco.
-                    title = ''
-                    try:
-                        title = getattr(app.windows_api, 'foreground_title', lambda: '')()
-                    except Exception:
-                        pass
-                    where = f' (janela na frente: "{title}")' if title else ''
-                    raise RuntimeError(f'Rota interrompida: o WoW perdeu o foco{where}. '
-                                       'O personagem ficou parado no mapa.')
+                if not keeper.ensure(on_lost=lost_focus):
+                    # 07/12: só o F8 para. Outra janela na frente: solta tudo e traz o WoW de volta.
+                    app.stop_event.wait(.2)
+                    continue
                 now = time.monotonic()
                 frame, geometry = app.windows_api.capture(hwnd, screen)
                 base = observe(frame, vprofile, app.data, now, True, geometry == profile['geometry'])
@@ -149,7 +149,10 @@ def _run_grind(app, hwnd, profile, route_path, errand=None):
                 if decision.action:
                     if app.windows_api.geometry(hwnd) != profile['geometry']:
                         raise RuntimeError('A janela do WoW mudou de tamanho ou posição.')
-                    execute(app, hwnd, decision.action, packet, nav, names, keys)
+                    try:
+                        execute(app, hwnd, decision.action, packet, nav, names, keys)
+                    except FocusLost:
+                        lost_focus()      # o WoW saiu da frente no meio do comando: tenta de novo depois
                 app.stop_event.wait(.15)
     finally:
         if route.axis is not None and route.axis != axis_before:

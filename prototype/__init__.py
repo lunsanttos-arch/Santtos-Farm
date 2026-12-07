@@ -1,4 +1,4 @@
 """SanTTos Farm — Druida, Skinning, rota e pesca."""
 
-__version__ = "0.9.6"
+__version__ = "0.9.7"
 __addon_version__ = "0.7.17"

@@ -99,3 +99,11 @@
 
 - O registro (session.log) agora guarda muito mais tempo, cerca de um dia de farm em vez de 1h30.
 - Quando a rota para, a mensagem diz se foi o F8 ou se o WoW perdeu o foco. Se foi o foco, diz também qual janela ficou na frente.
+
+## 0.9.7
+
+- Farm sempre ativo: o couro e a pesca só param no F8 (ou no botão Parar).
+- Se outra janela ficar na frente do WoW (Discord, aviso do Windows etc.), o farm solta as teclas e traz o WoW de volta. Ele tenta de novo a cada segundo até conseguir.
+- Se a janela da frente for o próprio SanTTos Farm, ele espera 10 s antes de puxar o WoW de volta, para dar tempo de clicar em Parar.
+- Na pesca, quando o WoW volta para a frente, ele recomeça o lance.
+- WoW fechado continua parando o farm.

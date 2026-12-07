@@ -9,7 +9,8 @@ from .fishing import FishingPolicy, FishSettings, observation_from, setup_errors
 from .fish_vision import BobberDetector, DEFAULT_AREA, area_from_box
 from .telemetry import TelemetryReader, PacketWatch
 from .nav_strip import read_nav, DEAD, MOUSEOVER, MOUSE_BOBBER, MOUSE_UNIT
-from .windows import parse_key, KEYS
+from .windows import parse_key, KEYS, FocusLost
+from .focus import FocusKeeper
 from .vision import save_profile
 from .diagnostic import capture_diagnostic
 
@@ -68,6 +69,11 @@ def _run_fishing(app, hwnd, profile, panel, dry_run):
     errors_since = None
     checked = False
     saved_not_found = 0
+    keeper = FocusKeeper(app, hwnd)
+    def lost_focus():
+        # 07/12: só o F8 para. O WoW saiu da frente: solta tudo e recomeça o lance quando ele voltar.
+        api.release()
+        policy.go('pronto', time.monotonic())
     frame_gaps, last_frame_at = [], None
     clicked_at = None         # rede de segurança: andou logo depois do clique? para na hora
     last_state = None
@@ -76,8 +82,11 @@ def _run_fishing(app, hwnd, profile, panel, dry_run):
     try:
         with mss.mss() as screen:
             while not stop.is_set():
-                if api.emergency() or not api.focused(hwnd):
-                    raise RuntimeError('Pesca interrompida por F8 ou porque o WoW saiu da frente.')
+                if api.emergency():
+                    raise RuntimeError('Pesca interrompida pelo F8.')
+                if not keeper.ensure(on_lost=lost_focus):
+                    stop.wait(.2)
+                    continue
                 now = time.monotonic()
                 if last_frame_at is not None:
                     frame_gaps.append(now-last_frame_at)
@@ -154,7 +163,11 @@ def _run_fishing(app, hwnd, profile, panel, dry_run):
                     app.events.put(('end', f'{decision.state}: {decision.reason}'))
                     break
                 if decision.action:
-                    result = execute(app, hwnd, decision.action, key, detector, screen, hover, packet, reader)
+                    try:
+                        result = execute(app, hwnd, decision.action, key, detector, screen, hover, packet, reader)
+                    except FocusLost:
+                        lost_focus()
+                        continue
                     if decision.action == 'click':
                         if result and 'ponto' in result:
                             clicked_at = time.monotonic()
