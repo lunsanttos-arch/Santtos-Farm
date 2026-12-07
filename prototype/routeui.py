@@ -103,8 +103,18 @@ def _run_grind(app, hwnd, profile, route_path, errand=None):
     try:
         with mss.mss() as screen:
             while not app.stop_event.is_set():
-                if app.windows_api.emergency() or not app.windows_api.focused(hwnd):
-                    raise RuntimeError('Rota interrompida por F8 ou perda de foco do WoW.')
+                if app.windows_api.emergency():
+                    raise RuntimeError('Rota interrompida pelo F8.')
+                if not app.windows_api.focused(hwnd):
+                    # 07/12: separado do F8 e com o nome da janela que roubou o foco.
+                    title = ''
+                    try:
+                        title = getattr(app.windows_api, 'foreground_title', lambda: '')()
+                    except Exception:
+                        pass
+                    where = f' (janela na frente: "{title}")' if title else ''
+                    raise RuntimeError(f'Rota interrompida: o WoW perdeu o foco{where}. '
+                                       'O personagem ficou parado no mapa.')
                 now = time.monotonic()
                 frame, geometry = app.windows_api.capture(hwnd, screen)
                 base = observe(frame, vprofile, app.data, now, True, geometry == profile['geometry'])

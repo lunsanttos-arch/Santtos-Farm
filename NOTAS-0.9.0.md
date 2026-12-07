@@ -94,3 +94,8 @@
 - Couro: o farm não para mais do nada quando a barra de vida fica ilegível por um instante (acontecia ao entrar em luta, com o WoW em foco).
 - Agora ele espera até 4 s a barra voltar. Só para se ela continuar ilegível, com a mensagem "Barra de vida ilegível há mais de 4 s".
 - Perder o foco do WoW ou mudar o tamanho da janela continua parando na hora.
+
+## 0.9.6
+
+- O registro (session.log) agora guarda muito mais tempo, cerca de um dia de farm em vez de 1h30.
+- Quando a rota para, a mensagem diz se foi o F8 ou se o WoW perdeu o foco. Se foi o foco, diz também qual janela ficou na frente.

@@ -80,7 +80,7 @@ class App:
         self.auto_panel = None
         self.log = logging.getLogger("santtosfarm")
         self.log.setLevel(logging.INFO)
-        handler = RotatingFileHandler(self.data / "session.log", maxBytes=1_000_000, backupCount=2, encoding="utf-8")
+        handler = RotatingFileHandler(self.data / "session.log", maxBytes=5_000_000, backupCount=6, encoding="utf-8")
         handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
         self.log.addHandler(handler)
         self.build_ui()

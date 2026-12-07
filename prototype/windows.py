@@ -98,6 +98,15 @@ class Windows:
     def focused(self, hwnd):
         return int(self.user.GetForegroundWindow() or 0) == int(hwnd)
 
+    def foreground_title(self):
+        """Nome da janela que está na frente (para saber quem tirou o foco do WoW)."""
+        hwnd = self.user.GetForegroundWindow()
+        if not hwnd:
+            return ''
+        title = ctypes.create_unicode_buffer(self.user.GetWindowTextLengthW(hwnd) + 1)
+        self.user.GetWindowTextW(hwnd, title, len(title))
+        return title.value
+
     def emergency(self):
         return bool(self.user.GetAsyncKeyState(0x77) & 0x8001)
 
