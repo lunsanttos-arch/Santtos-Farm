@@ -25,6 +25,11 @@ HUE_LOW, HUE_HIGH, MIN_SAT, MIN_VAL = 13, 244, 100, 32
 REDUCE = 4            # a busca é feita numa imagem 4x menor (rápida)
 NEW_SHARE = 0.5       # pelo menos metade do vermelho do candidato precisa ser novo
 SAME_PLACE = 14       # px: candidato precisa reaparecer perto disso no quadro seguinte
+# 08/12: as boias caíam na borda de cima da área marcada e ficavam cortadas. A busca olha um pouco
+# além da área (mais para cima, onde a boia cai quando vai longe) e alarga quando não acha.
+# (cima, lados, baixo) em frações da janela, por nível de busca.
+MARGINS = ((0.08, 0.03, 0.02), (0.16, 0.08, 0.05), (0.26, 0.15, 0.08))
+AVOID_KEEP = 25.0     # s: lugar de jogador/NPC parado evitado nos próximos lançamentos
 # Fisgada (medido na sessão real de 06/12, 24 lançamentos):
 #   balanço normal da boia: desce 3-9 px e perde 4-25% do vermelho;
 #   fisgada de verdade: desce 33-42 px e perde 55-92% do vermelho.
@@ -48,6 +53,15 @@ def area_box(size, area=DEFAULT_AREA):
     if not (0 <= x1 < x2 <= 1 and 0 <= y1 < y2 <= 1):
         raise ValueError('Área da água inválida.')
     return (int(width*x1), int(height*y1), int(width*x2), int(height*y2))
+
+
+def search_box(size, area=DEFAULT_AREA, level=0):
+    """Área marcada + margem do nível de busca, sem passar das bordas nem descer até as barras."""
+    width, height = size
+    x1, y1, x2, y2 = area_box(size, area)
+    up, side, down = MARGINS[max(0, min(level, len(MARGINS)-1))]
+    return (max(0, int(x1-width*side)), max(int(height*0.02), int(y1-height*up)),
+            min(width, int(x2+width*side)), min(int(height*0.82), max(y2, int(y2+height*down))))
 
 
 def area_from_box(size, box):
@@ -108,6 +122,7 @@ class BobberDetector:
         self.min_pixels = int(min_pixels)
         self.confirm_frames = 1      # quadros seguidos com sinal de fisgada antes de avisar
         self.avoid = []              # (x, y, até quando): jogadores/NPCs parados; vale entre lançamentos
+        self.level = 0               # nível de busca (MARGINS): sobe quando a boia não é achada
         self.reset()
 
     def reset(self):
@@ -125,20 +140,29 @@ class BobberDetector:
         self.last = {}
 
     # ------------------------------------------------------------ 1. antes
-    def begin(self, frame, now=None):
-        """Foto da água antes de apertar a tecla da pesca."""
+    def begin(self, frame, now=None, forget=None):
+        """Foto da água antes de apertar a tecla da pesca.
+
+        forget: boia antiga ainda na água (relançando). Ela some ao lançar de novo; se a foto a
+        guardasse, a boia nova caindo no mesmo lugar não pareceria "nova" (08/12: errava em sequência)."""
         import time
         now = time.monotonic() if now is None else now
         self.avoid = [a for a in self.avoid if a[2] > now]
         self.reset()
-        self.before_box = area_box(frame.size, self.area)
+        self.before_box = search_box(frame.size, self.area, self.level)
         # Engorda o vermelho que já existia: boias de outros balançando não viram "novas".
-        self.before = red_mask(frame.crop(self.before_box)).filter(ImageFilter.MaxFilter(7))
+        before = red_mask(frame.crop(self.before_box)).filter(ImageFilter.MaxFilter(7))
+        if forget is not None:
+            left, top = self.before_box[:2]
+            draw = ImageDraw.Draw(before)
+            h = forget.half*1.3
+            draw.rectangle((forget.x-left-h, forget.y-top-h, forget.x-left+h, forget.y-top+h), fill=0)
+        self.before = before
 
     # ------------------------------------------------------------ 2. achar
     def _candidates(self, frame, limit):
-        box = area_box(frame.size, self.area)
-        if box != self.before_box:
+        box = self.before_box
+        if frame.size[0] < box[2] or frame.size[1] < box[3]:
             raise RuntimeError('A janela do WoW mudou de tamanho durante a pesca.')
         after = red_mask(frame.crop(box))
         new = ImageChops.subtract(after, self.before)
@@ -146,6 +170,8 @@ class BobberDetector:
         data = small.tobytes()
         cells = sorted((i for i, v in enumerate(data) if v >= 12), key=data.__getitem__, reverse=True)[:1500]
         half = max(18, int(frame.height*0.045))
+        near = max(SAME_PLACE*2, half//2)   # raio do "evitar": só em cima do jogador, não a água em volta
+        marked = area_box(frame.size, self.area)
         center = frame.width/2
         found, seen = [], 0
         for index in cells:
@@ -156,7 +182,7 @@ class BobberDetector:
                 continue
             # Já descartados (vermelho de jogador/NPC ou boia de outro) não gastam a busca.
             if any(abs(gx-rx) < half and abs(gy-ry) < half for rx, ry in self.rejected) or \
-                    any(abs(gx-ax) < half and abs(gy-ay) < half for ax, ay, _ in self.avoid):
+                    any(abs(gx-ax) < near and abs(gy-ay) < near for ax, ay, _ in self.avoid):
                 continue
             seen += 1
             if seen > 25:
@@ -169,10 +195,12 @@ class BobberDetector:
             x, y = box[0]+crop_box[0]+mx, box[1]+crop_box[1]+my
             if any(abs(x-rx) < SAME_PLACE and abs(y-ry) < SAME_PLACE for rx, ry in self.rejected):
                 continue
-            if any(abs(x-ax) < half and abs(y-ay) < half for ax, ay, _ in self.avoid):
+            if any(abs(x-ax) < near and abs(y-ay) < near for ax, ay, _ in self.avoid):
                 continue
             # A boia costuma cair na frente do personagem: perto do meio da tela pesa mais.
             score = count*(1-0.5*min(1, abs(x-center)/center))
+            if not (marked[0] <= x <= marked[2] and marked[1] <= y <= marked[3]):
+                score *= 0.8              # fora da área marcada (na margem): vale um pouco menos
             found.append(Bobber(x, y, max(half, int(height*2.2)), count, round(score, 1)))
         found.sort(key=lambda b: b.score, reverse=True)
         return found[:limit]
@@ -189,7 +217,7 @@ class BobberDetector:
                      'pixels': [b.pixels for b in stable[:limit]]}
         return stable[:limit]
 
-    def reject(self, bobber, unit=False, now=None, keep=90.0):
+    def reject(self, bobber, unit=False, now=None, keep=AVOID_KEEP):
         """O mouse passou por cima e o jogo disse que não é uma boia. Jogador/NPC (unit=True) fica
         evitado também nos próximos lançamentos, por `keep` segundos."""
         self.rejected.append((bobber.x, bobber.y))
@@ -359,6 +387,11 @@ class BobberDetector:
         draw = ImageDraw.Draw(image)
         box = area_box(frame.size, self.area)
         draw.rectangle(box, outline=(255, 255, 0), width=2)
+        wide = self.before_box or search_box(frame.size, self.area, self.level)
+        draw.rectangle(wide, outline=(255, 255, 0), width=1)
+        for ax, ay, _ in self.avoid:
+            draw.ellipse((ax-14, ay-14, ax+14, ay+14), outline=(255, 0, 255), width=2)
+        box = wide
         mask = red_mask(frame.crop(box))
         overlay = Image.new('RGB', mask.size, (0, 255, 255))
         image.paste(overlay, box[:2], mask)

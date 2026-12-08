@@ -14,11 +14,20 @@ from .focus import FocusKeeper
 from .vision import save_profile
 from .diagnostic import capture_diagnostic
 
-DEFAULT_FISH = {'fish_key': '', 'sensitivity': '1.0', 'max_hours': '2', 'stop_free_slots': '1',
+DEFAULT_FISH = {'fish_key': '', 'sensitivity': '1.0', 'max_hours': '0', 'stop_free_slots': '1',
                 'stop_on_combat': True, 'save_images': True, 'area': None}
 LOCATE_AFTER = 1.3        # segundos depois que a pesca começa: a boia já caiu e parou
 CAP_MOVING, FLAG_MOVING = 8, 64      # faixa principal: o personagem está andando
 KEY_NAMES = {vk: name for name, vk in KEYS.items() if len(name) == 1}
+
+
+def fish_config(profile):
+    """Ajustes da pesca salvos no perfil + padrões. 08/12: o padrão antigo de 2 h vira sem limite."""
+    saved = dict((profile or {}).get('fishing', {}))
+    if not saved.get('sem_limite') and str(saved.get('max_hours', '')).strip().replace(',', '.') in ('2', '2.0'):
+        saved['max_hours'] = '0'
+    saved['sem_limite'] = True
+    return {**DEFAULT_FISH, **saved}
 
 
 def number(value):
@@ -55,7 +64,7 @@ def run_fishing(app, hwnd, profile, panel, dry_run=False):
 def _run_fishing(app, hwnd, profile, panel, dry_run):
     import mss
     api, stop = app.windows_api, app.stop_event
-    config = {**DEFAULT_FISH, **profile.get('fishing', {})}
+    config = fish_config(profile)
     settings = settings_from(config, dry_run)
     key = config['fish_key'].strip().upper()
     parse_key(key)
@@ -102,8 +111,8 @@ def _run_fishing(app, hwnd, profile, panel, dry_run):
                     errors_since = None
                 except ValueError as exc:
                     errors_since = errors_since or now
-                    if now-errors_since > 2.0:
-                        raise RuntimeError('Faixa do addon não lida: ' + str(exc))
+                    if now-errors_since > 15.0:
+                        raise RuntimeError('Faixa do addon não lida há mais de 15 s: ' + str(exc))
                     stop.wait(.15)
                     continue
                 watch.check(packet, now)
@@ -164,13 +173,17 @@ def _run_fishing(app, hwnd, profile, panel, dry_run):
                     break
                 if decision.action:
                     try:
-                        result = execute(app, hwnd, decision.action, key, detector, screen, hover, packet, reader)
+                        result = execute(app, hwnd, decision.action, key, detector, screen, hover, packet, reader,
+                                         policy)
                     except FocusLost:
                         lost_focus()
                         continue
                     if decision.action == 'click':
                         if result and 'ponto' in result:
                             clicked_at = time.monotonic()
+                        elif result and 'clique_evitado' in result:
+                            # A fisgada era de verdade: não conta como fisgada falsa.
+                            policy.skipped_click(time.monotonic())
                         app.log.info(json.dumps({'event': 'fish_click', **(result or {}),
                                                  'fisgada_ate_clique_ms': round((time.monotonic()-now)*1000),
                                                  'quadro_ms': round(1000*sum(frame_gaps)/len(frame_gaps)) if frame_gaps else None},
@@ -238,7 +251,7 @@ def confirm(app, hwnd, detector, found, hover, packet=None, screen=None, reader=
     return None
 
 
-def execute(app, hwnd, action, key, detector, screen, hover=None, packet=None, reader=None):
+def execute(app, hwnd, action, key, detector, screen, hover=None, packet=None, reader=None, policy=None):
     api, stop = app.windows_api, app.stop_event
     if action == 'photo':
         # Mouse para o alto da tela (fora da água) e foto antes do lançamento.
@@ -248,13 +261,27 @@ def execute(app, hwnd, action, key, detector, screen, hover=None, packet=None, r
         if hover is not None and hasattr(api, 'cursor_handle'):
             hover['base'] = api.cursor_handle()
         frame, _ = api.capture(hwnd, screen)
-        detector.begin(frame)
+        if policy is not None:
+            detector.level = policy.search_level
+            if policy.clear_avoid:
+                detector.avoid = []
+        # Relançando com a linha ainda na água: a boia antiga some no lançamento novo.
+        old = detector.bobber if packet is not None and packet.flag(128) else None
+        detector.begin(frame, forget=old)
     elif action == 'cast':
         api.tap(key, hwnd, stop)
     elif action == 'click':
         if detector.bobber is None:
             raise RuntimeError('Fisgada sem boia localizada.')
         points = detector.click_points()
+        # 08/12: com um jogador atrás da boia, o meio dela mostrava "jogador". A rolha (embaixo da pena)
+        # e as laterais costumam ficar livres: tenta esses pontos também, rapidinho.
+        x0, y0 = points[0]
+        step = max(6, detector.bobber.half//3)
+        for dx, dy in ((0, step), (0, 2*step), (-step, step//2), (step, step//2), (0, -step)):
+            extra = (x0+dx, y0+dy)
+            if all(abs(extra[0]-p[0]) > 3 or abs(extra[1]-p[1]) > 3 for p in points):
+                points.append(extra)
         chosen, confirmed, seen = points[0], False, []
         if hover is not None and reader is not None:
             # Confere no jogo onde está a boia (agora, depois onde boiava); nunca clica em jogador/NPC.
@@ -280,7 +307,7 @@ def execute(app, hwnd, action, key, detector, screen, hover=None, packet=None, r
 class FishPanel:
     def __init__(self, app, ui, page):
         self.app, self.ui = app, ui
-        config = {**DEFAULT_FISH, **app.profile.get('fishing', {})}
+        config = fish_config(app.profile)
         self.area = config.get('area')
         self.vars = {k: (tk.BooleanVar(value=bool(v)) if isinstance(v, bool) else tk.StringVar(value=str(v)))
                      for k, v in config.items() if k != 'area'}
@@ -313,7 +340,7 @@ class FishPanel:
         row.pack(fill='x')
         ui.field(row, 'Tecla da Pesca', self.vars['fish_key'], 5)
         ui.field(row, 'Sensibilidade (ajusta sozinha)', self.vars['sensitivity'], 5)
-        ui.field(row, 'Sessão (horas)', self.vars['max_hours'], 5)
+        ui.field(row, 'Sessão em horas (0 = sem limite)', self.vars['max_hours'], 5)
         ui.field(row, 'Parar com N espaços livres', self.vars['stop_free_slots'], 4)
         water = tk.Frame(cfg, bg=PANEL)
         water.pack(fill='x', pady=(12, 0))
@@ -325,7 +352,7 @@ class FishPanel:
         ui.hint(cfg, 'Marcar a água: o WoW vem para a frente, o app tira uma foto em 3 s e você arrasta um '
                      'retângulo só sobre a água onde a SUA boia cai. Deixe de fora árvores, bandeiras, '
                      'pessoas e o céu.')
-        self.check(cfg, 'Parar se entrar em combate', 'stop_on_combat')
+        self.check(cfg, 'Em combate, parar de lançar e esperar a luta acabar', 'stop_on_combat')
         self.check(cfg, 'Salvar imagens do que o app viu (data/pesca-boia.png e pesca-fisgada.png)', 'save_images')
         ui.hint(cfg, 'A sensibilidade se ajusta sozinha durante a pesca: clicou e não veio peixe, ela baixa; '
                      'a pesca acabou sem perceber a fisgada, ela sobe. O valor aprendido fica para a próxima vez.')

@@ -25,10 +25,10 @@ ERROR_INVENTORY_FULL = 3
 
 @dataclass
 class FishSettings:
-    max_hours: float = 2.0
+    max_hours: float = 0.0            # 0 = sem limite: pesca até você parar (F8 ou Parar)
     sensitivity: float = 1.0
     stop_free_slots: int = 1          # para quando sobrarem estes espaços (ou menos)
-    stop_on_combat: bool = True
+    stop_on_combat: bool = True       # em combate: para de lançar e espera a luta acabar
     bobber_timeout: float = 5.0       # tempo para achar a boia depois que a pesca começa
     channel_max: float = 32.0         # a pesca dura ~20-30 s; passou disso, relança
     cast_timeout: float = 2.5         # tempo para a pesca começar depois da tecla
@@ -45,13 +45,14 @@ class FishSettings:
     step_down: float = 0.88           # clicou e não veio peixe: menos sensível
     step_up: float = 1.12             # a pesca acabou sem perceber a fisgada: mais sensível
     confirm_after: int = 3            # erros seguidos para passar a exigir 2 quadros de fisgada
-    max_locate_fails: int = 5         # lançamentos seguidos sem achar a boia
-    max_cast_fails: int = 3
+    max_cast_fails: int = 3           # recusas seguidas antes de dar um tempo maior (não para mais)
+    long_rest: float = 20.0           # s: tempo maior quando algo dá errado várias vezes seguidas
+    stale_grace: float = 15.0         # s tolerados sem leitura nova do jogo
     dry_run: bool = False             # ensaio: não clica; para na primeira fisgada
 
     def validate(self):
-        if not math.isfinite(self.max_hours) or not 0 < self.max_hours <= 8:
-            raise ValueError('A sessão de pesca precisa ficar entre 0,1 e 8 horas.')
+        if not math.isfinite(self.max_hours) or not 0 <= self.max_hours <= 48:
+            raise ValueError('Sessão de pesca: use 0 (sem limite) ou até 48 horas.')
         if not math.isfinite(self.sensitivity) or not 0.3 <= self.sensitivity <= 3:
             raise ValueError('A sensibilidade precisa ficar entre 0,3 e 3 (padrão 1).')
         if not 0 <= int(self.stop_free_slots) <= 20:
@@ -142,6 +143,11 @@ class FishingPolicy:
         self.error_mark = None
         self.last_error = None
         self.cast_fails = self.locate_fails = self.misses_row = self.false_row = 0
+        self.search_level = 0          # 08/12: nível de busca da boia (sobe quando não acha)
+        self.clear_avoid = False       # pede ao executor para esquecer os lugares evitados
+        self.skipped = 0               # fisgadas sem clique (o jogo não confirmou a boia embaixo do mouse)
+        self.stale_since = None
+        self.combat_since = None
         self.sensitivity = self.settings.sensitivity   # ajustada durante a sessão (auto_tune)
         self.confirm_frames = 1                        # quadros seguidos de fisgada para puxar
         self.adjustments = 0
@@ -169,7 +175,7 @@ class FishingPolicy:
     def summary(self, now=None):
         data = self.stats.summary(time.monotonic() if now is None else now)
         data.update(sensibilidade=round(self.sensitivity, 2), quadros_para_puxar=self.confirm_frames,
-                    ajustes=self.adjustments)
+                    ajustes=self.adjustments, cliques_evitados=self.skipped, nivel_busca=self.search_level)
         return data
 
     def tune(self, factor, why):
@@ -190,16 +196,29 @@ class FishingPolicy:
         s = self.settings
         if self.stopped:
             return Decision('PESCA · PARADA', 'Sessão encerrada; inicie de novo.', stop=True)
-        if not o.focused:
-            return self.halt('O WoW perdeu o foco.')
         age = now - o.timestamp
-        if not o.valid or not math.isfinite(age) or age < -0.1 or age > 1.5:
-            return self.halt('Leitura do jogo desatualizada.')
+        if not o.focused or not o.valid or not math.isfinite(age) or age < -0.1 or age > 1.5:
+            # 08/12: como o farm de couro, espera a leitura voltar em vez de parar na hora.
+            if self.stale_since is None:
+                self.stale_since = now
+            if now - self.stale_since > s.stale_grace:
+                return self.halt(f'Sem leitura do jogo há mais de {s.stale_grace:.0f} s. Confira o addon.')
+            return Decision('PESCA · AGUARDANDO', 'Leitura do jogo falhou por um instante; aguardando.')
+        self.stale_since = None
         if o.dead:
             return self.halt('O personagem morreu.')
         if o.combat and s.stop_on_combat:
-            return self.halt('Você entrou em combate. A pesca parou para você assumir o controle.',
-                             'PESCA · COMBATE')
+            if self.combat_since is None:
+                self.combat_since = now
+                self.go('pronto', now)
+                return Decision('PESCA · COMBATE', 'Em combate: parou de lançar e espera a luta acabar.', log=True)
+            return Decision('PESCA · COMBATE', f'Em combate há {now-self.combat_since:.0f} s; '
+                            'volta a pescar quando acabar.')
+        if self.combat_since is not None:
+            self.combat_since = None
+            self.go('pausa', now)
+            self.until = now + 2.0
+            return Decision('PESCA · COMBATE ACABOU', 'Luta acabou; voltando a pescar.', log=True)
         if self.error_mark is None:
             self.error_mark = o.error_seq
         if o.error_seq != self.last_error:
@@ -221,7 +240,7 @@ class FishingPolicy:
     # ------------------------------------------------------------ fases
     def _pronto(self, o, now):
         s = self.settings
-        if now - self.started >= s.max_hours*3600:
+        if s.max_hours and now - self.started >= s.max_hours*3600:
             return self.halt(f'Fim da sessão de {s.max_hours:g} h. {self.stats.catches} peixes.', 'CONCLUÍDO')
         if o.free_bags is not None and o.free_bags <= s.stop_free_slots:
             return self.halt(f'Bolsas quase cheias ({o.free_bags} espaços livres). '
@@ -229,8 +248,6 @@ class FishingPolicy:
         if o.loot_open:
             return Decision('PESCA · SAQUE ABERTO', 'Esperando a janela de saque fechar.')
         if o.casting:
-            if now - self.since > 35:
-                return self.halt('O personagem continua conjurando algo. Confira o jogo.')
             return Decision('PESCA · AGUARDANDO', 'Esperando terminar a conjuração atual.')
         self.go('foto', now)
         return Decision('PESCA · PREPARANDO', 'Foto da água sem boia (o mouse vai para o alto da tela).',
@@ -255,9 +272,12 @@ class FishingPolicy:
             self.cast_fails += 1
             reason = ('O WoW recusou o lançamento (água fora de alcance ou não pescável?).' if refused
                       else 'A Pesca não começou depois da tecla.')
-            if self.cast_fails >= s.max_cast_fails:
-                return self.halt(reason + ' Confira: vara equipada, de frente para a água, perto da beira e '
-                                 'a tecla da Pesca correta.', 'PESCA · NÃO LANÇOU')
+            if self.cast_fails % s.max_cast_fails == 0:
+                # 08/12: não para mais. Dá um tempo maior e tenta de novo (alguém na frente, lag...).
+                self.go('pausa', now)
+                self.until = now + s.long_rest
+                return Decision('PESCA · NÃO LANÇOU', f'{reason} {self.cast_fails} vezes seguidas: tentando de novo '
+                                f'em {s.long_rest:.0f} s. Confira vara, tecla e se está de frente para a água.', log=True)
             return self.rest(now, 'PESCA · TENTANDO DE NOVO', reason)
         return Decision('PESCA · LANÇANDO', 'Esperando a linha cair na água.')
 
@@ -268,16 +288,25 @@ class FishingPolicy:
             return self.rest(now, 'PESCA · LINHA RECOLHIDA', 'A pesca acabou antes de achar a boia.')
         if o.bobber:
             self.locate_fails = 0
+            self.clear_avoid = False
             self.go('observando', now)
             return Decision('PESCA · OBSERVANDO', 'Boia encontrada. Esperando a fisgada.', log=True)
         if now - self.since > s.bobber_timeout:
             self.locate_fails += 1
             self.stats.not_found += 1
-            if self.locate_fails >= s.max_locate_fails:
-                return self.halt(f'Não achou a boia em {self.locate_fails} lançamentos seguidos. Use a câmera em '
-                                 'primeira pessoa (role a roda do mouse até o fim), olhe para a água e veja a '
-                                 'imagem data/pesca-boia.png.', 'PESCA · BOIA NÃO ACHADA')
-            return self.recast(now, 'PESCA · RELANÇANDO', 'Boia não encontrada; lançando de novo.')
+            # 08/12: não para mais. Escada de recuperação: olha uma área maior, esquece os lugares
+            # evitados e, se continuar errando, dá um tempo (a água pode estar lotada de boias).
+            self.search_level = 2 if self.locate_fails >= 4 else 1 if self.locate_fails >= 2 else self.search_level
+            if self.locate_fails % 6 == 0:
+                self.clear_avoid = True
+                self.go('pausa', now)
+                self.until = now + s.long_rest
+                return Decision('PESCA · BOIA NÃO ACHADA', f'Não achou a boia em {self.locate_fails} lançamentos '
+                                f'seguidos. Dando {s.long_rest:.0f} s e tentando de novo com a busca maior.', log=True)
+            if self.locate_fails >= 3:
+                self.clear_avoid = True
+            extra = ' Olhando uma área maior.' if self.search_level else ''
+            return self.recast(now, 'PESCA · RELANÇANDO', 'Boia não encontrada; lançando de novo.' + extra)
         return Decision('PESCA · PROCURANDO A BOIA', 'Procurando a pena vermelha na água.')
 
     def _observando(self, o, now):
@@ -349,6 +378,14 @@ class FishingPolicy:
         if recast:
             return self.recast(now, 'PESCA · RELANÇANDO', reason)
         return self.rest(now, 'PESCA · SEM PEIXE', reason)
+
+    def skipped_click(self, now):
+        """O executor não clicou: o jogo não confirmou a boia embaixo do mouse (jogador atrás dela).
+        A fisgada era de verdade, então NÃO baixa a sensibilidade; só lança de novo."""
+        self.skipped += 1
+        self.false_row = 0
+        return self.recast(now, 'PESCA · RELANÇANDO', 'Fisgada, mas não deu para clicar com segurança na boia '
+                           '(alguém atrás dela). Lançando de novo.')
 
     def _pausa(self, o, now):
         if now < self.until or o.loot_open:

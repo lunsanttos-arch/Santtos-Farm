@@ -107,3 +107,17 @@
 - Se a janela da frente for o próprio SanTTos Farm, ele espera 10 s antes de puxar o WoW de volta, para dar tempo de clicar em Parar.
 - Na pesca, quando o WoW volta para a frente, ele recomeça o lance.
 - WoW fechado continua parando o farm.
+
+## 0.9.8 — pesca sem parar (igual ao couro)
+
+A pesca só para no F8, no botão Parar, se o personagem morrer ou se as bolsas encherem.
+
+Antes ela parava por: 5 boias não achadas seguidas, 3 lançamentos recusados, combate, fim das 2 h de sessão, leitura do jogo falhando por um instante e cast travado. Agora:
+- **Boia não achada**: a busca olha além da área marcada (principalmente para cima, onde a boia caía cortada pela borda). Depois de 2 erros seguidos, alarga mais; depois de 3, esquece os lugares "evitados"; a cada 6, dá 20 s de tempo e continua.
+- **Boia antiga na foto**: relançando com a linha ainda na água, a foto ignora a boia antiga. Antes, a nova caindo no mesmo lugar não parecia "nova".
+- **Jogador perto da boia**: o lugar fica evitado por 25 s (era 90 s) e só bem em cima do jogador (antes pegava a água em volta).
+- **Jogador atrás da boia na fisgada**: tenta clicar na rolha e nas laterais da boia. Se mesmo assim não der, relança sem baixar a sensibilidade (antes baixava, como se fosse fisgada falsa).
+- **Lançamento recusado**: 3 recusas seguidas = 20 s de tempo e tenta de novo.
+- **Combate**: para de lançar, espera a luta acabar e volta a pescar.
+- **Sessão**: 0 = sem limite (padrão). O antigo padrão de 2 h foi trocado por sem limite.
+- **Leitura do jogo**: falha de até 15 s é tolerada.

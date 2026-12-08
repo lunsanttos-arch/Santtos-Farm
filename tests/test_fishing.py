@@ -223,10 +223,7 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(d.state, 'CONCLUÍDO')
         self.assertIsNone(d.action)
 
-    def test_combat_and_death_stop(self):
-        p = self.policy()
-        self.start_watching(p)
-        self.assertEqual(p.step(obs(3, casting=True, combat=True), 3).state, 'PESCA · COMBATE')
+    def test_death_stops(self):
         p = self.policy()
         self.start_watching(p)
         self.assertTrue(p.step(obs(3, dead=True), 3).stop)
@@ -244,33 +241,98 @@ class PolicyTests(unittest.TestCase):
         d = p.step(obs(3, casting=True, bobber=True, error_seq=5, error_kind=3), 3)
         self.assertIn('BOLSAS', d.state)
 
-    def test_refused_cast_retries_then_stops(self):
+    def test_refused_cast_never_stops_takes_a_longer_break(self):
+        # 08/12: como o farm de couro, só o jogador para. Recusas seguidas = um tempo maior e tenta de novo.
         p = self.policy()
         p.reset(0)
         t = 0
-        for attempt in range(3):
-            self.assertEqual(p.step(obs(t, error_seq=attempt), t).action, 'photo')
+        self.assertEqual(p.step(obs(t, error_seq=0), t).action, 'photo')
+        for attempt in range(7):
             self.assertEqual(p.step(obs(t+.1, error_seq=attempt), t+.1).action, 'cast')
             d = p.step(obs(t+.5, error_seq=attempt+1), t+.5)
-            t += 3
-            if attempt < 2:
-                self.assertFalse(d.stop)
-        self.assertTrue(d.stop)
-        self.assertEqual(d.state, 'PESCA · NÃO LANÇOU')
+            self.assertFalse(d.stop)
+            if attempt in (2, 5):
+                self.assertEqual(d.state, 'PESCA · NÃO LANÇOU')
+                self.assertGreaterEqual(p.until-(t+.5), 19)
+            t = p.until + .1
+            self.assertEqual(p.step(obs(t, error_seq=attempt+1), t).action, 'photo')   # fim da pausa
 
-    def test_bobber_not_found_recasts_then_stops(self):
-        p = self.policy(max_locate_fails=2)
+    def walk_not_found(self, p, times, t=0.0):
+        """Lança e não acha a boia `times` vezes; devolve a última decisão e o tempo."""
+        d = None
+        for _ in range(times):
+            while p.phase not in ('foto',):
+                d = p.step(obs(t, casting=p.phase in ('procurando', 'observando')), t)
+                if d.stop:
+                    return d, t
+                t = max(t+.1, p.until+.1) if p.phase == 'pausa' else t+.1
+            p.step(obs(t), t)                              # cast
+            p.step(obs(t+.1, casting=True), t+.1)          # pesca começou
+            t += 6.2
+            d = p.step(obs(t, casting=True), t)            # passou o tempo sem achar
+            self.assertFalse(d.stop)
+        return d, t
+
+    def test_bobber_not_found_never_stops_and_widens_the_search(self):
+        p = self.policy()
         p.reset(0)
-        p.step(obs(0), 0)
-        p.step(obs(.1), .1)
-        p.step(obs(.2, casting=True), .2)
-        d = p.step(obs(6, casting=True), 6)
+        d, t = self.walk_not_found(p, 1)
         self.assertEqual(d.action, 'photo')
-        p.step(obs(6.1, casting=True), 6.1)            # cast
-        p.step(obs(6.2, casting=True), 6.2)            # pesca nova começou
-        d = p.step(obs(12, casting=True), 12)
-        self.assertTrue(d.stop)
+        self.assertEqual(p.search_level, 0)
+        d, t = self.walk_not_found(p, 1, t)
+        self.assertEqual(p.search_level, 1)
+        d, t = self.walk_not_found(p, 2, t)
+        self.assertEqual(p.search_level, 2)
+        self.assertFalse(p.clear_avoid and p.locate_fails < 3)
+        d, t = self.walk_not_found(p, 2, t)                 # 6 seguidas: tempo maior, esquece os evitados
         self.assertEqual(d.state, 'PESCA · BOIA NÃO ACHADA')
+        self.assertTrue(p.clear_avoid)
+        self.assertGreaterEqual(p.until-t, 19)
+        d, t = self.walk_not_found(p, 10, t)
+        self.assertFalse(d.stop)
+        # achou: zera a sequência
+        while p.phase != 'procurando':
+            p.step(obs(t, casting=p.phase == 'lancando'), t)
+            t = max(t+.1, p.until+.1)
+        p.step(obs(t, casting=True, bobber=True), t)
+        self.assertEqual(p.phase, 'observando')
+        self.assertEqual(p.locate_fails, 0)
+
+    def test_combat_pauses_and_comes_back(self):
+        p = self.policy()
+        self.start_watching(p)
+        d = p.step(obs(3, casting=True, combat=True), 3)
+        self.assertEqual(d.state, 'PESCA · COMBATE')
+        self.assertFalse(d.stop)
+        for t in range(4, 60, 5):
+            d = p.step(obs(t, combat=True), t)
+            self.assertFalse(d.stop)
+            self.assertIsNone(d.action)                     # não lança em luta
+        d = p.step(obs(61), 61)
+        self.assertEqual(d.state, 'PESCA · COMBATE ACABOU')
+        d = p.step(obs(64), 64)
+        self.assertEqual(d.action, 'photo')                 # voltou a pescar
+
+    def test_stale_reading_waits_then_stops_only_after_grace(self):
+        p = self.policy()
+        p.reset(0)
+        self.assertFalse(p.step(obs(-5), 0).stop)          # leitura velha: espera
+        self.assertFalse(p.step(obs(-5), 10).stop)
+        self.assertTrue(p.step(obs(-5), 16).stop)
+
+    def test_skipped_click_does_not_lower_sensitivity(self):
+        p = self.policy()
+        self.start_watching(p)
+        before = p.sensitivity
+        d = p.skipped_click(10)
+        self.assertEqual(d.action, 'photo')
+        self.assertEqual(p.sensitivity, before)
+        self.assertEqual(p.summary(10)['cliques_evitados'], 1)
+
+    def test_no_session_limit_by_default(self):
+        p = self.policy()
+        p.reset(0)
+        self.assertEqual(p.step(obs(30*3600), 30*3600).action, 'photo')
 
     def test_channel_end_without_bite_counts_miss_and_stops_after_many(self):
         p = self.policy(max_misses_in_row=2, auto_tune=False)
@@ -652,3 +714,79 @@ class FishKeyTests(unittest.TestCase):
         with self.assertRaises(ValueError) as ctx:
             parse_key('Shift+1')
         self.assertIn('Shift+1', str(ctx.exception))
+
+
+class EdgeAndCrowdTests(unittest.TestCase):
+    """08/12 (Thunder Bluff, água lotada): boia na borda de cima da área, boia antiga na foto,
+    lugar 'evitado' por causa de jogador e jogador atrás da boia na hora do clique."""
+    AREA = (0.15, 0.40, 0.85, 0.80)          # borda de cima em y=180
+
+    def find_twice(self, det, frame1, frame2):
+        det.find(frame1)
+        return det.find(frame2)
+
+    def test_bobber_just_above_the_marked_area_is_found(self):
+        det = BobberDetector(area=self.AREA)
+        det.begin(water(1))
+        f1, f2 = water(2), water(3)
+        for f in (f1, f2):
+            draw_bobber(f, 400, 172)              # 8 px acima da linha amarela
+        found = self.find_twice(det, f1, f2)
+        self.assertTrue(found)
+        self.assertLess(abs(found[0].y-165), 15)
+
+    def test_wider_search_level_reaches_farther_casts(self):
+        det = BobberDetector(area=self.AREA)
+        det.begin(water(1))
+        f1, f2 = water(2), water(3)
+        for f in (f1, f2):
+            draw_bobber(f, 400, 120)              # bem acima: nível 0 não alcança
+        self.assertFalse(self.find_twice(det, f1, f2))
+        det.level = 2
+        det.begin(water(1))
+        self.assertTrue(self.find_twice(det, f1, f2))
+
+    def test_old_bobber_in_the_photo_does_not_hide_the_new_one(self):
+        det = BobberDetector(area=self.AREA)
+        before = water(1)
+        draw_bobber(before, 400, 300)             # boia antiga ainda na água na hora da foto
+        old = SimpleNamespace(x=400, y=292, half=20)
+        det.begin(before, forget=old)
+        f1, f2 = water(2), water(3)
+        for f in (f1, f2):
+            draw_bobber(f, 404, 302)              # a nova cai quase no mesmo lugar
+        self.assertTrue(self.find_twice(det, f1, f2))
+        det2 = BobberDetector(area=self.AREA)
+        det2.begin(before)                        # sem esquecer a antiga: não acha (era o erro)
+        self.assertFalse(self.find_twice(det2, f1, f2))
+
+    def test_player_avoid_spot_is_small_and_short(self):
+        det = BobberDetector(area=self.AREA)
+        det.reject(SimpleNamespace(x=380, y=290), unit=True, now=0)
+        det.begin(water(1), now=1)
+        f1, f2 = water(2), water(3)
+        for f in (f1, f2):
+            draw_bobber(f, 420, 300)              # 40 px do jogador: antes ficava "evitado" por 90 s
+        self.assertTrue(self.find_twice(det, f1, f2))
+        det.begin(water(1), now=30)
+        self.assertEqual(det.avoid, [])           # esquecido depois de 25 s
+
+
+class ClickBehindPlayerTests(unittest.TestCase):
+    def test_tries_the_cork_when_a_player_is_behind_the_feather(self):
+        from prototype import fishui
+        det = BobberDetector()
+        det.begin(water(1))
+        det.lock(SimpleNamespace(x=400, y=200, half=24, box=(376, 176, 424, 224)))
+        clicks, moves = [], []
+        api = SimpleNamespace(move_cursor=lambda h, x, y: moves.append((x, y)),
+                              click_at=lambda h, x, y, stop, settle=0: clicks.append((x, y)))
+        app = SimpleNamespace(windows_api=api, stop_event=threading.Event())
+        # Jogador atrás da pena (meio da boia); a rolha, 8 px abaixo, é a boia.
+        answers = lambda *a, **k: 'boia' if moves[-1][1] > 200 else 'unidade'
+        with patch.object(fishui, 'under_mouse', side_effect=answers):
+            result = fishui.execute(app, 1, 'click', '0', det, None, hover={}, reader=SimpleNamespace(box=(0, 0, 1, 1)))
+        self.assertTrue(result.get('confirmado_pelo_jogo'), result)
+        self.assertEqual(len(clicks), 1)
+        self.assertGreater(clicks[0][1], 200)
+        self.assertEqual(result['embaixo_do_mouse'][0], 'unidade')
