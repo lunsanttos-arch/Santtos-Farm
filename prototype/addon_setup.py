@@ -11,6 +11,8 @@ from . import __addon_version__
 
 SOURCE = Path(__file__).resolve().parents[1]/'addon'/'SanTTosFarmTelemetry'
 NAME = 'SanTTosFarmTelemetry'
+# Addons que vão juntos para a pasta do WoW: a faixa dos farms e o Leilão (compra para desencantar).
+EXTRAS = (Path(__file__).resolve().parents[1]/'addon'/'SanTTosLeilao',)
 
 MISSING, OUTDATED, CURRENT, NO_WOW = 'missing', 'outdated', 'current', 'no_wow'
 
@@ -19,8 +21,16 @@ def addon_files(source=SOURCE):
     return sorted(p for p in Path(source).iterdir() if p.suffix in ('.lua', '.toc'))
 
 
-def destination(wow_dir):
-    return Path(wow_dir)/'Interface'/'AddOns'/NAME
+def destination(wow_dir, name=NAME):
+    return Path(wow_dir)/'Interface'/'AddOns'/name
+
+
+def _pairs(wow_dir, source):
+    """(pasta de origem, pasta de destino) de cada addon que o app instala."""
+    yield Path(source), destination(wow_dir)
+    for extra in EXTRAS:
+        if extra.is_dir():
+            yield extra, destination(wow_dir, extra.name)
 
 
 def wow_dir_from_exe(filename):
@@ -34,11 +44,11 @@ def status(wow_dir, source=SOURCE):
     """(situação, texto curto) do addon instalado nesta pasta do WoW."""
     if not wow_dir or not Path(wow_dir).is_dir():
         return NO_WOW, 'Ainda não instalado neste PC. Clique em Instalar e escolha o Wow.exe.'
-    target = destination(wow_dir)
-    files = addon_files(source)
+    pairs = [(addon_files(src), dst) for src, dst in _pairs(wow_dir, source)]
+    files, target = pairs[0]
     if not target.is_dir() or not all((target/p.name).exists() for p in files):
         return MISSING, f'Não instalado em {wow_dir}. Clique em Instalar.'
-    if any((target/p.name).read_bytes() != p.read_bytes() for p in files):
+    if any(not (dst/p.name).exists() or (dst/p.name).read_bytes() != p.read_bytes() for files, dst in pairs for p in files):
         return OUTDATED, f'Desatualizado. Clique em Atualizar para instalar a versão {__addon_version__}.'
     return CURRENT, f'Instalado e atualizado (versão {__addon_version__}).'
 
@@ -59,17 +69,17 @@ def install(wow_dir, source=SOURCE):
     """Copia o addon; guarda .bak de arquivos diferentes. Devolve a pasta de destino."""
     if not Path(wow_dir).is_dir():
         raise ValueError(f'A pasta do WoW não existe: {wow_dir}')
-    target = destination(wow_dir)
-    target.mkdir(parents=True, exist_ok=True)
-    for path in addon_files(source):
-        existing = target/path.name
-        if existing.exists() and existing.read_bytes() != path.read_bytes():
-            shutil.copy2(existing, existing.with_suffix(existing.suffix+'.bak'))
-        shutil.copy2(path, existing)
-    return target
+    for src, target in _pairs(wow_dir, source):
+        target.mkdir(parents=True, exist_ok=True)
+        for path in addon_files(src):
+            existing = target/path.name
+            if existing.exists() and existing.read_bytes() != path.read_bytes():
+                shutil.copy2(existing, existing.with_suffix(existing.suffix+'.bak'))
+            shutil.copy2(path, existing)
+    return destination(wow_dir)
 
 
 def done_message(target):
     return (f'Addon {__addon_version__} instalado em {target}. Feche completamente o WoW e abra de novo. '
-            'Habilite SanTTos Farm Telemetry na lista de addons. A faixa colorida deve aparecer no canto '
-            'superior esquerdo.')
+            'Habilite SanTTos Farm Telemetry (e SanTTos Leilão, se for usar o Leilão) na lista de addons. '
+            'A faixa colorida deve aparecer no canto superior esquerdo.')

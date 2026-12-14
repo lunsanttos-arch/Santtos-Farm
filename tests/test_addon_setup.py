@@ -31,6 +31,15 @@ class AddonSetupTests(unittest.TestCase):
         self.assertEqual(a.status(self.wow)[0], a.CURRENT)
         self.assertEqual((target/'Telemetry.lua.bak').read_text(encoding='utf-8'), '-- versão antiga')
 
+    def test_auction_addon_goes_along_and_counts_for_status(self):
+        a.install(self.wow)
+        leilao = self.wow/'Interface'/'AddOns'/'SanTTosLeilao'
+        self.assertTrue((leilao/'Leilao.lua').is_file() and (leilao/'SanTTosLeilao.toc').is_file())
+        (leilao/'Leilao.lua').unlink()
+        self.assertEqual(a.status(self.wow)[0], a.OUTDATED)
+        a.install(self.wow)
+        self.assertEqual(a.status(self.wow)[0], a.CURRENT)
+
     def test_only_wow_exe_is_accepted(self):
         self.assertEqual(a.wow_dir_from_exe(str(self.wow/'Wow.exe')), self.wow)
         with self.assertRaises(ValueError):

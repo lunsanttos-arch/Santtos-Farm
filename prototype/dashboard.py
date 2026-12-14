@@ -54,7 +54,7 @@ class Dashboard:
         self.nav_buttons = {}
         self.nav_bars = {}
         self.nav_tabs = {}
-        for name, icon in (('Início', '⌂'), ('Farm', '⚔'), ('Pesca', '🎣'), ('Preparar', '⚙'), ('Avançado', '☰'),
+        for name, icon in (('Início', '⌂'), ('Farm', '⚔'), ('Pesca', '🎣'), ('Leilão', '💰'), ('Preparar', '⚙'), ('Avançado', '☰'),
                            ('Addon', '🧩')):
             tab = tk.Frame(self.nav, bg=BG, cursor='hand2')
             self.nav_tabs[name] = tab
@@ -105,6 +105,8 @@ class Dashboard:
         self.route_panel = RoutePanel(app, self, self.pages['Farm'])
         from .fishui import FishPanel
         self.fish_panel = FishPanel(app, self, self.pages['Pesca'])
+        from .leilaoui import AuctionPanel
+        self.auction_panel = AuctionPanel(app, self, self.pages['Leilão'])
         self.build_addon_page(self.pages['Addon'])
         for name in ('Preparar', 'Avançado'):
             self.back_link(self.pages[name])
@@ -719,7 +721,8 @@ class Dashboard:
         if not self.app.busy():
             key = self.farm.key if self.farm else None
             self.app.reason.configure(text={None: 'Escolha um farm para começar.',
-                                            'pesca': 'Siga os passos da aba Pesca: Ensaio primeiro, depois Pescar.'}.get(
+                                            'pesca': 'Siga os passos da aba Pesca: Ensaio primeiro, depois Pescar.',
+                                            'leilao': 'O Leilão roda dentro do jogo. Siga os passos desta aba.'}.get(
                 key, 'Comece pelo botão principal. Ele indica o próximo passo.'))
         if hasattr(self, 'home_note'):
             self.home_note.configure(text=(f'{self.farm.title} está rodando. Pare (F8) antes de trocar de farm.'

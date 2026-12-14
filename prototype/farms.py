@@ -30,6 +30,11 @@ FARMS = (
          ('Funciona com boias de outros jogadores na água',
           'Confirma a sua boia pelo cursor do mouse', 'Para com bolsa cheia, combate ou F8'),
          ('Pesca',), 'Pesca', 'Pesca'),
+    Farm('leilao', 'Leilão', '💰',
+         'Acha no leilão o que vale mais desencantado do que custa.',
+         ('Preços do Auctionator decidem o que compensa', 'Um clique seu em cada compra e cada desencanto',
+          'Só desencanta o que ele mesmo comprou'),
+         ('Leilão',), 'Leilão', 'Leilão'),
 )
 
 # Aparecem no menu como "em breve" (sem botão).

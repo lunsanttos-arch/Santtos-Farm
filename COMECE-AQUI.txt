@@ -1,3 +1,18 @@
+SanTTos Farm 0.10.0 - LEILAO (novo)
+
+Novo cartao "Leilao" no menu. Compra no leilao o que vale mais desencantado
+do que custa e depois voce vende o po e as essencias.
+1. Instale o Auctionator (versao Forever) e clique em Addon > Atualizar addon.
+   Feche e abra o WoW. Ligue "SanTTos Leilao" na lista de addons.
+2. No jogo, faca um scan completo no Auctionator (os precos saem dele).
+3. Abra o leilao: ao lado aparece a janela SanTTos Leilao. Procurar > Comprar.
+   1o clique confere o preco, 2o clique compra. O item vai para o correio.
+4. Pegue no correio. Botao "Desencantar (N)": um clique por item.
+   Ele so desencanta o que o addon comprou. Shift + arrastar move o botao.
+5. Venda o po e as essencias na aba Vender do Auctionator.
+Ajustes no chat: /leilao margem 25 · /leilao lucro 20 · /leilao gasto 100
+
+
 SanTTos Farm 0.9.0 - MENU DE ENTRADA
 
 Abra pelo "SanTTos Farm.exe" (ou INICIAR.bat). Na primeira vez ele oferece
