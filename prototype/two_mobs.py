@@ -9,6 +9,8 @@ Fluxo (v0.6.9):
    continua, procura o próximo. Não há limite fixo de dois.
 4. Fim do combate: coleta o corpo selecionado e tenta recuperar os demais por
    Target Last Target e Target Focus. Só interage com cadáver confirmado.
+   0.7.20: com 3 ou mais corpos, os que sobram são procurados pelo macro
+   STFCorpo do addon (/targetexact no nome de cada corpo morto pelo Druida).
    Corpos que o jogo não permite reselecionar por atalho são informados.
 
 Nunca ataca nem interage com um NPC que não foi confirmado como agressor.
@@ -21,6 +23,7 @@ ADD_GRACE = 0.5        # combate novo durante saque/esfola antes de defender
 SEARCH_LIMIT = 8.0
 TAB_EVERY = 1.5
 RESTORE_SETTLE = 1.0
+CORPSE_TRIES = 6       # tentativas do macro de corpos por rodada de recuperação
 MANUAL_WAIT = 8.0
 PROGRESS_LIMIT = 20.0
 FIGHT_LIMIT = 90.0
@@ -376,14 +379,25 @@ class BearCollection:
             self.queue.append('last')
         if self.focus_unit in self.pending and p.focus_get_vk in valid:
             self.queue.append('get_focus')
+        self.corpse_macro = self.corpse_key_ok(p)
+        if self.corpse_macro:
+            # 3+ corpos: o último alvo e o foco só alcançam dois. O macro do addon
+            # seleciona pelo nome cada corpo que ele viu o Druida matar.
+            self.queue += ['corpse'] * min(CORPSE_TRIES, len(self.pending)+1)
         self.manual_since = None
         return self.next_restore(now, detail)
+
+    def corpse_key_ok(self, p):
+        key = getattr(p, 'corpse_vk', 0)
+        return (key in self.valid_keys(p) and getattr(p, 'corpse_pending', 0) > 0
+                and key not in (p.last_vk, p.focus_set_vk, p.focus_get_vk))
 
     def next_restore(self, now, detail=''):
         if self.queue:
             action = self.queue.pop(0)
             self.restore_at = now
-            label = {'last': 'Target Last Target', 'get_focus': 'Target Focus'}[action]
+            label = {'last': 'Target Last Target', 'get_focus': 'Target Focus',
+                     'corpse': 'macro de corpos (STFCorpo)'}[action]
             return self.enter('RECUPERAR CORPO', now, (detail+' ').lstrip()+f'Recuperando corpo por {label}.', action)
         self.manual_since = now
         return self.enter('VOLTAR AO CORPO', now,
@@ -397,6 +411,9 @@ class BearCollection:
             if unit in self.pending or (unit not in self.done and any(u[0] == '?' for u in self.pending)):
                 return self.begin_collect(unit, p, now, reason='Corpo pendente confirmado; coletando.')
         if self.phase == 'RECUPERAR CORPO':
+            if self.queue and self.queue[0] == 'corpse' and not self.corpse_key_ok(p):
+                # O addon não vê mais corpo pendente: as próximas tentativas não acham nada.
+                self.queue = [a for a in self.queue if a != 'corpse']
             if now - self.restore_at < RESTORE_SETTLE:
                 return self.wait('Aguardando a seleção do jogo.')
             return self.next_restore(now, 'A seleção não é um corpo pendente.')
@@ -429,4 +446,6 @@ class BearCollection:
             reason = f'{collected} de {total} corpos saqueados. Esfolas confirmadas: {skins}.'
         if self.pending:
             reason += f' {len(self.pending)} corpo(s) não puderam ser reselecionados por atalho.'
+            if not getattr(self, 'corpse_macro', False):
+                self.notes.append('Corpo sem retorno: atualize o addon (aba 🧩 Addon) para ativar o macro de corpos STFCorpo.')
         return self.enter('CONCLUÍDO', now, reason, stop=True)

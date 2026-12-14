@@ -97,6 +97,12 @@ class AddonTests(unittest.TestCase):
             if line.strip() and not line.startswith('#'):
                 self.assertTrue(ADDON.parent.joinpath(line.strip()).is_file())
 
+    def test_never_registers_the_combat_log(self):
+        """11/12: taint.log: o RegisterEvent do registro de combate é proibido a addons no WoW Forever."""
+        source = ADDON.read_text(encoding='utf-8')
+        self.assertNotIn("'COMBAT_LOG_EVENT_UNFILTERED'", source)
+        self.assertNotIn('CombatLogGetCurrentEventInfo(', source)
+
     def setUp(self):
         self.lua = LuaRuntime()
         self.lua.run(STUB)
@@ -127,6 +133,7 @@ class AddonTests(unittest.TestCase):
         self.assertEqual(packet.npc_id,3124)
         self.assertEqual(packet.skill,1)
         self.assertEqual(packet.protocol,2)
+        self.assertEqual((packet.last_vk, packet.corpse_vk, packet.corpse_pending, packet.soft_api), (71, 0, 0, 1))
 
     def test_public_tooltip_reports_skinnable_corpse(self):
         self.lua.run("""C_TooltipInfo={GetUnit=function() return {lines={{leftText='Escorpídeo Operário'},{leftText='Esfolável'}}} end}
@@ -324,18 +331,40 @@ class AddonTests(unittest.TestCase):
             bag={{id=4232,q=1},{id=2589,q=1},{id=1001,q=0},{id=4540,q=1},{id=5005,q=1}}
             SanTTosFarmDB={known={}, bankList={[5005]=true}}
             C_Container.GetContainerNumFreeSlots=function(b) if b==-1 then return 24 end; return 4 end
-            event('BANKFRAME_OPENED'); for i=1,12 do update() end
+            SanTTosFarm_BankArm(); event('BANKFRAME_OPENED'); for i=1,12 do update() end
             assert(sold(4232), 'couro guardado'); assert(sold(2589), 'tecido guardado'); assert(sold(5005), 'marcado')
             assert(not sold(1001), 'cinza não vai ao banco'); assert(not sold(4540), 'comida fica na bolsa')
             local state=math.floor(navcell(12)/65536)
             assert(state%2==1, 'banco aberto'); assert(math.floor(state/4)%2==1, 'guardado')
             assert(math.floor(state/8)%2==0, 'não está cheio'); assert(math.floor(state/32)==1, 'contador')""")
 
+    def test_bank_opened_by_hand_keeps_the_leather(self):
+        """14/12: banco desligado no app, mas abrir o banco guardava o couro. Só guarda se o app armou."""
+        self.lua.run(self.NAV+self.VENDOR+"""
+            bag={{id=4232,q=1},{id=2589,q=1}}
+            C_Container.GetContainerNumFreeSlots=function(b) if b==-1 then return 24 end; return 4 end
+            event('BANKFRAME_OPENED'); for i=1,12 do update() end
+            assert(not sold(4232) and not sold(2589), 'aberto à mão: nada guardado')
+            event('BANKFRAME_CLOSED')
+            SanTTosFarm_BankArm(); now=now+100; event('BANKFRAME_OPENED'); for i=1,12 do update() end
+            assert(not sold(4232), 'armado há mais de 90 s não vale')""")
+
+    def test_old_bank_macro_gains_the_arm_line(self):
+        self.lua.run(self.NAV+self.VENDOR+"""
+            macros={STFBanco='/targetexact Banqueira'}
+            function InCombatLockdown() return false end
+            function GetMacroIndexByName(n) return macros[n] and 1 or 0 end
+            function GetMacroBody(i) return macros.STFBanco end
+            function EditMacro(i,n,icon,body) macros[n]=body end
+            update(); assert(macros.STFBanco=='/targetexact Banqueira', 'antes de entrar no mundo não mexe')
+            event('PLAYER_ENTERING_WORLD'); now=now+9; update()
+            assert(macros.STFBanco=='/targetexact Banqueira\\n/run SanTTosFarm_BankArm()', macros.STFBanco)""")
+
     def test_bank_full_is_reported(self):
         self.lua.run(self.NAV+self.VENDOR+"""
             bag={{id=4232,q=1}}
             C_Container.GetContainerNumFreeSlots=function(b) if b==-1 or b>=5 then return 0 end; return 4 end
-            event('BANKFRAME_OPENED'); for i=1,12 do update() end
+            SanTTosFarm_BankArm(); event('BANKFRAME_OPENED'); for i=1,12 do update() end
             assert(not sold(4232)); local state=math.floor(navcell(12)/65536)
             assert(math.floor(state/4)%2==1); assert(math.floor(state/8)%2==1, 'banco cheio')""")
 
@@ -358,6 +387,39 @@ class AddonTests(unittest.TestCase):
             assert(all:find('fica: item 2002 %(2002%) — qualidade 2'), all)
             assert(all:find('fica: item 7005 %(7005%) — ferramenta/pedra'), all)
             assert(all:find('fica: item 4540 %(4540%) — branco protegido %(classe 0/0%)'), all)""")
+
+    def test_craft_ignores_stale_open_flag_when_window_is_hidden(self):
+        """08/12: o aviso de janela aberta ficava ligado e o app achava a Couraria aberta."""
+        self.lua.run(self.NAV+self.VENDOR+"""
+            bag={{id=2934,q=1,n=7},{id=2318,q=1,n=2}}
+            C_Container.GetContainerItemInfo=function(b,s) local it=bag[s]; if not it or it.sold then return nil end
+                return {itemID=it.id, quality=it.q, hasNoValue=false, isLocked=false, stackCount=it.n} end
+            macros={}; bindings={}; crafted={}; clock=100; closed=false
+            function GetTime() return clock end
+            function InCombatLockdown() return false end
+            function GetSpellInfo(id) if id==2108 then return 'Couraria' end end
+            function IsPlayerSpell(id) return id==2108 end
+            function GetMacroIndexByName(n) return macros[n] and 1 or 0 end
+            function CreateMacro(n,icon,body) macros[n]=body; return 1 end
+            function EditMacro(i,n,icon,body) macros[n]=body end
+            function GetBindingAction(k) return bindings[k] or '' end
+            function SetBindingMacro(k,n) bindings[k]='MACRO '..n end
+            function SaveBindings() end
+            local old=GetBindingKey
+            function GetBindingKey(a) for k,v in pairs(bindings) do if v==a then return k end end; return old(a) end
+            function GetNumTradeSkills() return 2 end
+            function GetTradeSkillItemLink(i) return i==2 and '|Hitem:2318:0|h[Couro Leve]|h' or '|Hitem:5957:0|h' end
+            function DoTradeSkill(i,n) table.insert(crafted,{i,n}) end
+            function CloseTradeSkill() closed=true end
+            SlashCmdList.SANTTOSFARM('couro')
+            TradeSkillFrame={shown=false, IsShown=function(self) return self.shown end}
+            event('TRADE_SKILL_SHOW'); update()
+            assert(math.floor(navcell(15)/16)%2==0, 'quadro escondido: fechada mesmo com o evento')
+            assert(macros.STFCouro=='/cast Couraria', 'macro volta a abrir a janela: '..macros.STFCouro)
+            SanTTosFarm_Craft(); assert(#crafted==0, 'não tenta fabricar com a janela fechada')
+            TradeSkillFrame.shown=true; update()
+            assert(math.floor(navcell(15)/16)%2==1, 'quadro aberto'); assert(macros.STFCouro=='/cancelform\\n/run SanTTosFarm_Craft()', macros.STFCouro)
+            SanTTosFarm_Craft(); assert(crafted[1][2]==2, 'fabrica 2')""")
 
     def test_craft_light_leather_with_macro_toggle(self):
         self.lua.run(self.NAV+self.VENDOR+"""
@@ -386,7 +448,7 @@ class AddonTests(unittest.TestCase):
             assert(bindings.F7=='MACRO STFCouro')
             update(); local v=navcell(15); assert(math.floor(v/256)%256==118, 'tecla F7 no pacote')
             assert(math.floor(v/16)%16==0, 'tem retalhos: nada a avisar')
-            event('TRADE_SKILL_SHOW'); assert(macros.STFCouro=='/run SanTTosFarm_Craft()')
+            event('TRADE_SKILL_SHOW'); assert(macros.STFCouro=='/cancelform\\n/run SanTTosFarm_Craft()', macros.STFCouro)
             update(); assert(math.floor(navcell(15)/16)%2==1, 'janela aberta')
             SanTTosFarm_Craft(); assert(crafted[1][1]==2 and crafted[1][2]==2, 'receita certa, 2 vezes')
             bag[1].n=1; bag[2].n=4; clock=clock+2; event('UNIT_SPELLCAST_SUCCEEDED','player'); clock=clock+2
@@ -440,6 +502,59 @@ class AddonTests(unittest.TestCase):
             event('MAIL_SEND_SUCCESS'); update(); assert(math.floor(navcell(14)/64)%2==1, 'enviado')
             assert(printed[#printed]:find('Santozza%-Gorn'))""")
 
+    def test_unanswered_send_is_released_and_resent_without_reattaching(self):
+        """12/12: o 2º envio ficou sem resposta e travou o correio (parado 15 s, não voltou ao farm)."""
+        self.lua.run(self.NAV+self.VENDOR+self.MAILSTUB+"""
+            bag={{id=4232,q=1},{id=2318,q=1}}
+            SlashCmdList.SANTTOSFARM('correio Santozza Gorn')
+            event('MAIL_SHOW'); update(); SanTTosFarm_Mail(); assert(#sent==1)
+            local n=#attached
+            function GetSendMailItem(i) if i==1 then return 'Couro' end end   -- itens continuam anexados
+            update(); assert(math.floor(navcell(14)/32)%2==1, 'enviando')
+            local seq=math.floor(navcell(14)/65536)
+            now=now+9; update()
+            assert(math.floor(navcell(14)/32)%2==0, 'solta o envio'); assert(math.floor(navcell(14)/65536)==seq+1)
+            SanTTosFarm_Mail(); assert(#sent==2 and #attached==n, 'reenvia sem anexar por cima')
+            event('MAIL_SEND_SUCCESS'); update(); assert(math.floor(navcell(14)/64)%2==1, 'enviado')""")
+
+    def test_mail_closes_box_between_batches_until_leather_runs_out(self):
+        """13/12: sugestão do usuário: depois de cada envio, fechar a caixa, abrir de novo e enviar até esgotar."""
+        self.lua.run(self.NAV+self.VENDOR+self.MAILSTUB+"""
+            bag={}; for i=1,14 do bag[i]={id=4232,q=1} end
+            SlashCmdList.SANTTOSFARM('correio Santozza Gorn')
+            event('MAIL_SHOW'); update(); SanTTosFarm_Mail(); assert(sent[1].n==12, sent[1].n)
+            local seq=math.floor(navcell(14)/65536)
+            closedMail=false; event('MAIL_SEND_SUCCESS')
+            assert(closedMail, 'fecha a caixa'); event('MAIL_CLOSED'); update()
+            local v=navcell(14)
+            assert(math.floor(v/65536)==seq+1 and math.floor(v/64)%2==0, 'lote confirmado, ainda não terminou')
+            attached={}
+            event('MAIL_SHOW'); update(); SanTTosFarm_Mail(); assert(sent[2].n==2, sent[2].n)
+            event('MAIL_SEND_SUCCESS'); update(); assert(math.floor(navcell(14)/64)%2==1, 'terminou')""")
+
+    def test_craft_macro_leaves_animal_form_and_never_casts_bear_form(self):
+        """14/12: em forma animal a Couraria abre mas não fabrica. Farma de Felino: não volta para urso."""
+        self.lua.run(self.NAV+self.VENDOR+"""
+            macros={STFCouro='/cast Couraria'}; form=3
+            function InCombatLockdown() return false end
+            function GetMacroIndexByName(n) return macros[n] and 1 or 0 end
+            function GetMacroBody(i) return macros.STFCouro end
+            function EditMacro(i,n,icon,body) macros[n]=body end
+            function GetShapeshiftForm() return form end
+            function GetSpellInfo(id) if id==2108 then return 'Couraria' elseif id==5487 then return 'Forma de Urso' end end
+            function IsPlayerSpell(id) return id==2108 or id==5487 end
+            function IsSpellKnown(id) return id==5487 end
+            function GetNumTradeSkills() return 1 end
+            function GetTradeSkillItemLink() return 'item:2318' end
+            crafted=0; function DoTradeSkill(i,n) crafted=n end
+            bag={{id=2934,q=1},{id=2934,q=1},{id=2934,q=1}}
+            update(); assert(math.floor(cell(27)/8388608)%2==1, 'informa forma animal')
+            event('TRADE_SKILL_SHOW'); update()
+            assert(macros.STFCouro=='/cancelform\\n/run SanTTosFarm_Craft()', macros.STFCouro)
+            form=0; SanTTosFarm_Craft(); assert(crafted==1)
+            now=now+10; update(); event('TRADE_SKILL_CLOSE'); update()
+            assert(macros.STFCouro=='/cast Couraria', 'nunca vira urso: '..macros.STFCouro)""")
+
     def test_mail_command_tolerates_case_and_extra_spaces(self):
         self.lua.run(self.NAV+self.VENDOR+self.MAILSTUB+"""
             SlashCmdList.SANTTOSFARM('  Correio   Santozza   Gorn ')
@@ -475,7 +590,7 @@ class AddonTests(unittest.TestCase):
             function GetCVar(k) return cvars[k] end
             function SetCVar(k,v) cvars[k]=v end
             SlashCmdList.SANTTOSFARM('correio Santozza Gorn')
-            assert(macros.STFCorreio:find('SoftTargetInteract 3'), macros.STFCorreio)
+            assert(macros.STFCorreio:find('SanTTosFarm_MailPrep'), macros.STFCorreio)
             update(); clock=clock+16; update(); update()
             assert(cvars.SoftTargetInteract=='0', 'desliga fora do correio')
             cvars.SoftTargetInteract='3'; event('MAIL_SHOW'); clock=clock+30; update()
@@ -501,6 +616,120 @@ class AddonTests(unittest.TestCase):
             event('UNIT_SPELLCAST_CHANNEL_START','player','cast-3',7620)
             clock=clock+30; event('UNIT_SPELLCAST_CHANNEL_STOP','player','cast-3',7620); clock=clock+25; update()
             assert(cvars.autoInteract=='0', 'quem já pescava sem Clique para mover continua sem')""")
+
+    def test_mail_ignores_stale_open_flag_when_mailbox_is_closed(self):
+        """10/12: o aviso de correio aberto ficava ligado; o app pulava a abertura e esperava 15 s."""
+        self.lua.run(self.NAV+self.VENDOR+self.MAILSTUB+"""
+            bag={{id=4232,q=1}}
+            SlashCmdList.SANTTOSFARM('correio Santozza Gorn')
+            MailFrame={shown=false, IsShown=function(self) return self.shown end}
+            event('MAIL_SHOW'); update()
+            assert(math.floor(navcell(14)/16)%2==0, 'quadro fechado: correio fechado mesmo com o evento')
+            assert(macros.STFCorreio:find('/cleartarget'), 'macro volta a limpar o alvo')
+            SanTTosFarm_Mail(); assert(#sent==0, 'não tenta enviar com a caixa fechada')
+            MailFrame.shown=true; update()
+            assert(math.floor(navcell(14)/16)%2==1, 'caixa aberta'); assert(macros.STFCorreio=='/run SanTTosFarm_Mail()')
+            SanTTosFarm_Mail(); assert(sent[1] and sent[1].n==1, 'envia com a caixa aberta')""")
+
+    def test_corpse_macro_targets_every_kill_by_name_and_reports_key_and_count(self):
+        """10/12: com 3 mobs só 2 eram esfolados. O STFCorpo seleciona os demais pelo nome."""
+        self.lua.run("""
+            macros={}; bindings={F7='TOGGLEBAG'}
+            function InCombatLockdown() return false end
+            function GetMacroIndexByName(n) return macros[n] and 1 or 0 end
+            function CreateMacro(n,icon,body) macros[n]=body; return 1 end
+            function EditMacro(i,n,icon,body) macros[n]=body end
+            function GetBindingAction(k) return bindings[k] or '' end
+            function SetBindingMacro(k,n) bindings[k]='MACRO '..n end
+            function SaveBindings() end
+            function GetCurrentBindingSet() return 1 end
+            local old=GetBindingKey
+            function GetBindingKey(a) for k,v in pairs(bindings) do if v==a then return k end end; return old(a) end
+            local a,b,c='Creature-0-1-2-3-3273-00000000A1','Creature-0-1-2-3-3272-00000000B2','Creature-0-1-2-3-3272-00000000C3'
+            -- 11/12: sem registro de combate. A lista vem de quem é visto atacando o Druida.
+            local fighting=true; names={}; alive={}; attacks={}
+            function UnitAffectingCombat(u) return u=='player' and fighting end
+            function UnitIsDeadOrGhost(u) if u=='target' then return dead end; return false end
+            function UnitName(u) return names[guid] end
+            function UnitIsUnit(a,b) return a=='targettarget' and b=='player' and attacks[guid]==true end
+            function UnitThreatSituation() return 0 end
+            local function seen(g,name,attacking) guid=g; dead=false; names[g]=name; attacks[g]=attacking; update(); update(); update() end
+            seen(a,'Rapinante',true); seen(b,'Pantera',true); seen(c,'Pantera',true)
+            seen('Creature-0-1-2-3-9999-00000000D4','Alheio',false)   -- não atacou o Druida: fora da lista
+            fighting=false; guid=nil
+            now=now+1; update()
+            update()
+            assert(macros.STFCorpo=='/targetexact Rapinante\\n/run SanTTosFarm_Corpse()', macros.STFCorpo)
+            assert(bindings.F6=='MACRO STFCorpo', 'tecla livre')
+            local v=cell(27); assert(v%256==71 and math.floor(v/256)%256==117 and math.floor(v/65536)%16==3, v)
+            guid='Creature-0-1-2-3-9999-00000000D4'; dead=true   -- o nome trouxe um corpo que não é nosso
+            SanTTosFarm_Corpse(); update()
+            assert(macros.STFCorpo=='/targetexact Pantera\\n/run SanTTosFarm_Corpse()', macros.STFCorpo)
+            guid=b; SanTTosFarm_Corpse(); update()
+            assert(macros.STFCorpo:find('Pantera'), 'corpo pendente: mantém o nome')
+            C_TooltipInfo={GetUnit=function() return {lines={{leftText='Pantera'}}} end}
+            event('LOOT_OPENED'); update()                        -- saqueado e sem esfola: sai
+            assert(math.floor(cell(27)/65536)%16==2, cell(27))
+            guid=a; castGUID='x'
+            event('UNIT_SPELLCAST_START','player','x',8613)
+            event('UNIT_SPELLCAST_SUCCEEDED','player','x',8613); update()   -- esfolado: sai
+            assert(math.floor(cell(27)/65536)%16==1, cell(27))
+            now=now+200; update(); assert(math.floor(cell(27)/65536)%16==0, 'expira')""")
+
+    def test_blocked_action_names_function_and_last_addon_action(self):
+        """10/12: aviso "bloqueado de uma ação da Blizzard" sem dizer qual. Agora o chat diz."""
+        self.lua.run("""
+            printed={}; function print(m) table.insert(printed, m) end
+            macros={STFCorreio='x'}
+            function InCombatLockdown() return false end
+            function GetMacroIndexByName(n) return macros[n] and 1 or 0 end
+            function EditMacro(i,n,icon,body) macros[n]=body end
+            update()
+            event('ADDON_ACTION_FORBIDDEN','SanTTosFarmTelemetry','EditMacro()')
+            event('ADDON_ACTION_FORBIDDEN','SanTTosFarmTelemetry','EditMacro()')
+            event('ADDON_ACTION_FORBIDDEN','OutroAddon','CastSpellByName()')
+            local shown=0; for _,m in ipairs(printed) do if m:find('barrou a função EditMacro') then shown=shown+1; last=m end end
+            assert(shown==1, 'uma vez por função: '..shown)
+            assert(last:find('Ignore'), last)
+            assert(SanTTosFarmDB.blocked[1].fn=='EditMacro()' and #SanTTosFarmDB.blocked==2)
+            SlashCmdList.SANTTOSFARM('diagnostico')
+            local found=false; for _,m in ipairs(printed) do if m:find('bloqueio 1: EditMacro') then found=true end end
+            assert(found)""")
+
+    def test_macros_wait_after_entering_world_and_skip_unchanged_text(self):
+        """10/12: aviso UNKNOWN() logo ao entrar. Macro só é mexido 8 s depois e se o texto mudar."""
+        self.lua.run("""
+            function GetMoney() return 1000 end
+            macros={STFCorreio='/console SoftTargetInteract 3\\n/cleartarget'}; edits=0
+            function InCombatLockdown() return false end
+            function GetMacroIndexByName(n) return macros[n] and 1 or 0 end
+            function GetMacroBody(i) return macros.STFCorreio end
+            function EditMacro(i,n,icon,body) macros[n]=body; edits=edits+1 end
+            MailFrame={shown=true, IsShown=function(self) return self.shown end}
+            event('PLAYER_ENTERING_WORLD')
+            for i=1,20 do update() end
+            assert(edits==0, 'nada nos primeiros segundos: '..edits)
+            now=now+8; update()
+            assert(edits==1 and macros.STFCorreio=='/run SanTTosFarm_Mail()', 'depois edita: '..edits)
+            MailFrame.shown=false; update(); assert(edits==2)
+            for i=1,5 do update() end; assert(edits==2, 'sem edição repetida')""")
+
+    def test_mail_prep_arms_interact_key_and_reports_highlighted_mailbox(self):
+        """11/12: o /console do macro deixava a Tecla de interação em 0. Agora o addon liga e informa o destaque."""
+        self.lua.run("""
+            cvars={}
+            function SetCVar(k,v) cvars[k]=v end
+            function GetCVar(k) return cvars[k] or '0' end
+            function InCombatLockdown() return false end
+            soft=nil; local oldName=UnitName
+            function UnitName(u) if u=='softinteract' then return soft end; return oldName and oldName(u) end
+            update(); local v=cell(27)
+            assert(math.floor(v/4194304)%2==1 and math.floor(v/1048576)%2==0, 'informa: nada destacado '..v)
+            SanTTosFarm_MailPrep(); assert(cvars.SoftTargetInteract=='3')
+            soft='Caixa de Correio'; update(); v=cell(27)
+            assert(math.floor(v/1048576)%2==1 and math.floor(v/2097152)%2==1, 'caixa destacada '..v)
+            soft='Fogueira'; update(); v=cell(27)
+            assert(math.floor(v/1048576)%2==1 and math.floor(v/2097152)%2==0, 'outro objeto '..v)""")
 
     def test_mail_without_name_reports_error(self):
         self.lua.run(self.NAV+self.VENDOR+self.MAILSTUB+"""

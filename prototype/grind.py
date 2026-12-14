@@ -34,6 +34,9 @@ SERVICES['craft'] = {'name': 'vendedor', 'cmd': '/stf couro', 'action': 'craft'}
 SERVICES['mail'] = {'name': 'correio', 'go': 'IR AO CORREIO', 'act': 'CORREIO', 'cmd': '/stf correio Nome Sobrenome',
                     'action': 'mail', 'cap': ns.MAIL, 'vk': 'mail_vk', 'addon': '0.7.13'}
 UNREADABLE_GRACE = 4.0   # segundos tolerados com a barra de vida ilegível
+WAY_BACK_NEAR = 15.0   # a até 15 m do caminho de um serviço...
+WAY_BACK_FAR = 25.0    # ...e a mais de 25 m da rota: volta pelo caminho gravado
+MAIL_NEXT_BATCH = 2.5  # pausa entre um envio e outro (o servidor ignora envio colado no anterior)
 TRIP_PHASES = ('IR AO VENDEDOR', 'IR AO BANCO', 'IR AO CORREIO', 'VOLTAR PARA A ROTA')
 SERVICE_PHASES = ('VENDER', 'GUARDAR NO BANCO', 'FABRICAR', 'CORREIO')
 
@@ -287,6 +290,24 @@ class GrindPolicy:
         self.ending = True
         return self.to_vendor(now, nav, reason, queue=[kind])
 
+    def service_way_back(self, pos):
+        """Perto do caminho de um serviço (parado no correio, por exemplo): o caminho gravado
+        de volta, ao contrário, até o ponto seguro. Em linha reta ele prenderia nas paredes."""
+        best = None
+        for kind in ('mail', 'vendor', 'bank'):
+            point, path = getattr(self.route, kind, None), getattr(self.route, kind+'_path', None) or []
+            if point is None:
+                continue
+            pts = [self.point(q) for q in path]+[self.point(point)]
+            for i, q in enumerate(pts):
+                d = distance(pos, q)
+                if d <= WAY_BACK_NEAR and (best is None or d < best[0]):
+                    best = (d, kind, i, pts)
+        if best is None:
+            return None, None
+        _, kind, i, pts = best
+        return kind, pts[i::-1]+[self.point(self.route.safe)]
+
     def start_patrol(self, now, nav, reason, release=False):
         if self.errand:
             return self.run_errand(now, nav, reason)
@@ -294,6 +315,14 @@ class GrindPolicy:
         pos = self.position(nav)
         points = [self.point(w) for w in self.route.waypoints]
         nearest = min(range(len(points)), key=lambda i: distance(pos, points[i]))
+        if distance(pos, points[nearest]) > WAY_BACK_FAR:
+            kind, back = self.service_way_back(pos)
+            if back:
+                self.trip = back
+                self.nav.set_goal(self.trip[0], now)
+                action = self.nav.stop().action if release and self.nav.forward else None
+                return self.go('VOLTAR PARA A ROTA', now,
+                               f'{reason} Longe da rota; voltando pelo caminho do {SERVICES[kind]["name"]}.', action)
         self.index = nearest
         self.nav.set_goal(points[nearest], now)
         self.next_tab = now+self.s.tab_every
@@ -585,11 +614,15 @@ class GrindPolicy:
         if st['stage'] == 'make':
             if nav.craft_seq != st['seq'] and (nav.craft(ns.CRAFTED) or nav.craft(ns.NOTHING_TO_CRAFT)):
                 self.crafts += 1
-                return self.craft_done(now, 'Light Leather fabricado.')
+                return self.reform(now, p, 'Fabricação concluída.')
             if now-st['at'] > 180:
-                return self.craft_done(now, 'A fabricação não terminou em 3 min; seguindo.')
+                return self.reform(now, p, 'A fabricação não terminou em 3 min.')
             return self.result('Fabricando Light Leather…')
         return self.craft_done(now, 'Estado inválido na fabricação.')
+
+    def reform(self, now, p, note):
+        # 14/12: farma em Forma de Felino; o macro de ataque volta à forma sozinho.
+        return self.craft_done(now, note)
 
     def service_finished(self, now, p, kind, note):
         """Fim de um serviço: segue para o próximo da fila ou volta para a rota."""
@@ -612,7 +645,7 @@ class GrindPolicy:
             return self.defend(now, 'Atacado no correio; defendendo.')
         st = self.sell
         if nav.mail(ns.MAIL_ERROR):
-            return self.sell_fail(now, 'O correio falhou: confira o nome com /stf correio Nome Sobrenome no WoW.')
+            return self.mail_fail(now, p, 'O correio falhou: confira o nome com /stf correio Nome Sobrenome no WoW.')
         if st['stage'] == 'clear':
             # O macro fechado é /cleartarget: sem alvo, a Tecla de interação pega a caixa de correio.
             st.update(stage='open', at=now, pressed=None, tries=0)
@@ -621,12 +654,34 @@ class GrindPolicy:
             if nav.mail(ns.MAIL_OPEN):
                 st.update(stage='send', at=now, seq=nav.mail_seq, pressed=None)
                 return self.result('Correio aberto; enviando couro e tecido.')
+            if getattr(p, 'soft_api', 0) and not st.get('blind'):
+                # 0.7.24: o addon diz se o jogo destaca algo para a Tecla de interação. Sem destaque,
+                # gira de 45° em 45° até a caixa aparecer; com destaque, aperta a tecla.
+                if st['pressed'] is not None and now-st['pressed'] <= 1.5:
+                    return self.result('Aguardando a caixa de correio abrir.')
+                if now-st.get('armed', st['at']) > 12:
+                    st['armed'] = now        # o addon desliga a Tecla de interação após 15 s
+                    return self.result('Religando a Tecla de interação para a caixa.', 'mail')
+                if p.soft_interact:
+                    if st['tries'] >= 4:
+                        return self.mail_fail(now, p, 'A caixa está destacada mas não abriu com a Tecla de interação.')
+                    st.update(tries=st['tries']+1, pressed=now)
+                    return self.result(f'Caixa destacada pelo jogo; abrindo (tentativa {st["tries"]}).', 'interact')
+                if now-st.get('turn_at', -9) < .5:
+                    return self.result('Procurando a caixa de correio.')
+                seek = st.get('seek', 0)
+                if seek >= 8:
+                    st.update(blind=True, tries=0, pressed=None)
+                    return self.result('O jogo não destacou a caixa em volta; tentando às cegas.')
+                st.update(seek=seek+1, turn_at=now)
+                return self.result(f'Caixa não destacada; girando para procurar ({seek+1}/8).', 'turn_left:0.25')
             if st['pressed'] is None or now-st['pressed'] > 1.5:
                 # Tenta de frente; se não abrir, vira um pouco para cada lado (leque cada vez maior).
                 sweep = [None, 'turn_left:0.12', 'turn_right:0.24', 'turn_left:0.36', 'turn_right:0.48',
                          'turn_left:0.60']
                 if st['tries'] >= len(sweep):
-                    return self.sell_fail(now, 'Não consegui abrir a caixa de correio (grave o ponto bem em frente a ela).')
+                    return self.mail_fail(now, p, 'Não consegui abrir a caixa de correio. Grave o ponto do correio '
+                                          'colado na caixa (a até 2 passos dela).')
                 turn = sweep[st['tries']]
                 if turn and not st.get('turned'):
                     st['turned'] = True
@@ -635,18 +690,49 @@ class GrindPolicy:
                 return self.result(f'Abrindo a caixa de correio (tentativa {st["tries"]}).', 'interact')
             return self.result('Aguardando a caixa de correio abrir.')
         if st['stage'] == 'send':
+            if (not nav.mail(ns.MAIL_OPEN) and not nav.mail(ns.MAIL_DONE) and st['pressed'] is not None
+                    and nav.mail_seq != st['seq']):
+                # 13/12: lote confirmado e a caixa fechada pelo addon: reabre e manda o próximo,
+                # até acabar o couro (o 2º envio na mesma janela ficava sem resposta).
+                if st['batches'] >= 12:
+                    return self.mail_fail(now, p, 'Muitos envios seguidos.')
+                st.update(stage='open', at=now, pressed=None, tries=0, seek=0, blind=False, armed=-99.0,
+                          seq=nav.mail_seq)
+                return self.result(f'Lote {st["batches"]} enviado; reabrindo a caixa para o próximo.')
+            if not nav.mail(ns.MAIL_OPEN) and not nav.mail(ns.MAIL_DONE) and now-st['at'] > 1.0:
+                # A caixa fechou (ou nunca abriu de verdade): volta a abrir antes de enviar.
+                st.update(stage='open', at=now, pressed=None, tries=st.get('reopen', 0), seek=0, blind=False, armed=-99.0)
+                st['reopen'] = st.get('reopen', 0)+2
+                return self.result('A caixa de correio não está aberta; abrindo de novo.')
             if nav.mail(ns.MAIL_DONE):
                 self.mails += 1
                 return self.service_finished(now, p, 'mail', 'Couro enviado pelo correio.')
             if st['pressed'] is None or (nav.mail_seq != st['seq'] and not nav.mail(ns.MAIL_SENDING)):
                 if st['batches'] >= 12:
-                    return self.sell_fail(now, 'Muitos envios seguidos; parado no correio.')
+                    return self.mail_fail(now, p, 'Muitos envios seguidos.')
+                if st['pressed'] is not None:
+                    # 12/12: o 2º envio saiu 1 s depois do 1º e o servidor não respondeu. Espera um pouco.
+                    st.setdefault('changed', now)
+                    if now-st['changed'] < MAIL_NEXT_BATCH:
+                        return self.result('Envio confirmado; preparando o próximo.')
+                st.pop('changed', None)
                 st.update(batches=st['batches']+1, pressed=now, seq=nav.mail_seq)
                 return self.result(f'Enviando pelo correio (envio {st["batches"]}).', 'mail')
             if now-st['pressed'] > 15:
-                return self.sell_fail(now, 'O envio pelo correio não respondeu em 15 s.')
+                return self.mail_fail(now, p, 'O envio pelo correio não respondeu em 15 s.')
             return self.result('Aguardando o correio confirmar o envio.')
         return self.sell_fail(now, 'Estado inválido no correio.')
+
+    def mail_fail(self, now, p, reason):
+        """12/12: falha no correio não para o farm. Se as bolsas têm espaço, volta para a rota
+        pelo mesmo caminho e tenta de novo na próxima ida."""
+        st = self.sell or {}
+        if p.free_bags > st.get('free0', p.free_bags)+1:
+            self.mails += 1             # parte do couro saiu, mesmo sem confirmação
+            reason += ' Parte do couro saiu da bolsa.'
+        if self.errand or p.free_bags <= 1:
+            return self.sell_fail(now, reason)      # bolsas cheias: farmar não adianta
+        return self.service_finished(now, p, 'mail', f'{reason} Seguindo sem o correio.')
 
     def sell_fail(self, now, reason):
         self.vendor_failed = reason

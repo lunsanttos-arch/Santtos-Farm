@@ -47,6 +47,12 @@ class Packet:
 
     focus_set_vk: int = 0
     focus_get_vk: int = 0
+    corpse_vk: int = 0          # 0.7.20: macro STFCorpo (/targetexact no nome do corpo pendente)
+    corpse_pending: int = 0     # corpos mortos pelo Druida ainda sem coleta, segundo o addon
+    soft_interact: int = 0      # 0.7.24: o jogo destaca algo para a Tecla de interação (ex.: caixa de correio)
+    soft_mail: int = 0          # o destaque tem nome de caixa de correio
+    soft_api: int = 0           # o addon informa o destaque (0.7.24+)
+    in_form: int = 0            # 0.7.27: em forma animal (só informativo)
     protocol: int = field(default=1, compare=False)
     strip_box: tuple = field(default=(), compare=False)
 
@@ -62,13 +68,17 @@ def _make_packet(values, box):
     if fields['caps'] & 512:
         bindings = fields['back_vk']
         fields.update(back_vk=bindings & 255, focus_set_vk=(bindings >> 8) & 255, focus_get_vk=bindings >> 16)
+    # 0.7.20: o campo do Target Last Target também leva o atalho do macro de corpos.
+    last = fields['last_vk']
+    fields.update(last_vk=last & 255, corpse_vk=(last >> 8) & 255, corpse_pending=(last >> 16) & 15,
+                  soft_interact=(last >> 20) & 1, soft_mail=(last >> 21) & 1, soft_api=(last >> 22) & 1, in_form=(last >> 23) & 1)
     packet = Packet(**fields, protocol=values[1], strip_box=tuple(box))
     for name in ('heartbeat','loot_seq','bag_seq','cast_seq','skin_seq','error_seq','loot_open_seq'):
         if not 0 <= getattr(packet,name) <= 65535:
             raise ValueError('Contador inválido na faixa. Nenhum comando liberado.')
     if (packet.flags>(16383 if packet.cap(512) else 1023) or packet.caps>2047 or packet.range_state>2 or packet.reaction>8
             or packet.known_skin>1 or packet.casting>1 or packet.click_to_move>1 or packet.auto_loot>1
-            or packet.error_kind>7 or packet.target_level>255 or packet.player_level>255):
+            or packet.error_kind>7 or packet.corpse_pending>15 or packet.target_level>255 or packet.player_level>255):
         raise ValueError('Estado inválido na faixa. Nenhum comando liberado.')
     return packet
 

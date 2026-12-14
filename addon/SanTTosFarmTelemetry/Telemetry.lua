@@ -14,6 +14,15 @@ local function call(fn, ...)
     if not ok then return nil end
     return a,b,c,d,e,f,g,h
 end
+-- 0.7.21: última ação sensível tentada, para explicar um bloqueio do WoW.
+local lastAct, lastActAt = nil, 0
+local actHistory = {}
+local function act(label, fn, ...)
+    lastAct, lastActAt = label, (GetTime and GetTime() or 0)
+    table.insert(actHistory, 1, {label, lastActAt})
+    if #actHistory > 6 then table.remove(actHistory) end
+    return call(fn, ...)
+end
 local function number(value)
     value = plain(value, 'number')
     if not value or value ~= value or value < 0 or value > MAX then return nil end
@@ -24,6 +33,16 @@ local function boolean(value)
     return value
 end
 local function text(value) return plain(value, 'string') end
+-- 0.7.22: logo depois de entrar no mundo o WoW ainda monta a própria interface; mexer em
+-- macro nesse momento pode "sujar" o código da Blizzard (aviso UNKNOWN() proibida). Os macros
+-- só são mexidos 8 s depois de entrar no mundo, e só quando o texto realmente muda.
+local macrosReadyAt = 0
+local function macrosReady() return (GetTime and GetTime() or 0) >= macrosReadyAt end
+local function editMacro(index, name, icon, body)
+    local current = text(call(GetMacroBody, index))
+    if current and current:gsub('%s+$', '') == body:gsub('%s+$', '') then return end
+    return act('EditMacro '..tostring(name), EditMacro, index, name, icon, body)
+end
 local function nextCount(value) return (value + 1) % 65536 end
 local function hash(value)
     local total = 0
@@ -438,6 +457,7 @@ end
 local function moveBatch(filter)
     local moved, pending, waiting = 0, 0, 0
     local use = (C_Container and C_Container.UseContainerItem) or UseContainerItem
+    lastAct, lastActAt = 'UseContainerItem (vender/guardar)', (GetTime and GetTime() or 0)
     for bag = 0, lastBag() do
         for slot = 1, containerSlots(bag) do
             local itemID, quality, noValue, locked = containerItem(bag, slot)
@@ -467,7 +487,7 @@ local function finishSale()
         local cost, can = call(GetRepairAllCost)
         cost = number(cost) or 0
         if can and cost > 0 and (number(call(GetMoney)) or 0) >= cost then
-            call(RepairAllItems)
+            act('RepairAllItems', RepairAllItems)
             repaired = cost
         end
     end
@@ -538,9 +558,27 @@ local function vendorOpened()
     vendor.timer, vendor.idle, vendor.count = 0, 0, 0
     vendor.money = number(call(GetMoney)) or 0
 end
+-- 14/12: com o banco desligado no app, abrir o banco à mão guardava o couro. Agora só guarda
+-- quando o próprio app pediu: o macro STFBanco "arma" a guarda antes de o urso abrir o banco.
+local BANK_ARM = '\n/run SanTTosFarm_BankArm()'
+function SanTTosFarm_BankArm() bank.armedAt = GetTime and GetTime() or 0 end
 local function bankOpened()
+    local now = GetTime and GetTime() or 0
+    local armed = bank.armedAt ~= nil and now - bank.armedAt < 90
+    bank.armedAt = nil
     bank.open, bank.done, bank.full, bank.blocked = true, false, false, false
-    bank.working, bank.timer, bank.idle, bank.count = true, 0, 0, 0
+    bank.working, bank.timer, bank.idle, bank.count = armed, 0, 0, 0
+end
+local function bankMacroUpgrade()
+    -- Macros STFBanco feitos antes da 0.7.28 só selecionavam o banqueiro: ganham a linha que arma.
+    if bank.upgraded or macrosReadyAt == 0 or boolean(call(InCombatLockdown)) ~= false or not macrosReady() then return end
+    bank.upgraded = true
+    local index = number(call(GetMacroIndexByName, MACROS.bank)) or 0
+    if index == 0 then return end
+    local body = text(call(GetMacroBody, index))
+    if body and not body:find('SanTTosFarm_BankArm', 1, true) then
+        editMacro(index, MACROS.bank, 'INV_Misc_Bag_10', body:gsub('%s+$', '')..BANK_ARM)
+    end
 end
 local function vendorValue()
     local db = vendorDB()
@@ -571,12 +609,12 @@ local function setupService(kind)
     if not name or boolean(call(UnitCanAttack, 'player', 'target')) then
         print('SanTTos: selecione o '..label..' (NPC amigável) e repita o comando.'); return
     end
-    local macro, body = MACROS[kind], '/targetexact '..name
+    local macro, body = MACROS[kind], '/targetexact '..name..(kind == 'bank' and BANK_ARM or '')
     local index = number(call(GetMacroIndexByName, macro)) or 0
     if index > 0 then
-        call(EditMacro, index, macro, 'INV_Misc_Bag_10', body)
+        editMacro(index, macro, 'INV_Misc_Bag_10', body)
     else
-        index = number(call(CreateMacro, macro, 'INV_Misc_Bag_10', body, nil)) or 0
+        index = number(act('CreateMacro '..tostring(macro), CreateMacro, macro, 'INV_Misc_Bag_10', body, nil)) or 0
     end
     if index == 0 then print('SanTTos: não consegui criar o macro (limite de macros gerais cheio?).'); return end
     local key = text(call(GetBindingKey, 'MACRO '..macro))
@@ -586,8 +624,8 @@ local function setupService(kind)
             if not action or action == '' then key = candidate; break end
         end
         if not key then print('SanTTos: F6, F7, F9–F12 e o teclado numérico estão ocupados. Libere uma tecla e repita.'); return end
-        call(SetBindingMacro, key, macro)
-        call(SaveBindings, number(call(GetCurrentBindingSet)) or 1)
+        act('SetBindingMacro '..tostring(macro), SetBindingMacro, key, macro)
+        act('SaveBindings', SaveBindings, number(call(GetCurrentBindingSet)) or 1)
     end
     vendorDB().vendor[kind..'Name'] = name
     print('SanTTos: '..label..' "'..name..'" salvo. Atalho '..key..' seleciona o '..label..'.')
@@ -633,14 +671,54 @@ end
 local function setCraftMacro(body)
     if boolean(call(InCombatLockdown)) then return end
     local index = number(call(GetMacroIndexByName, CRAFT_MACRO)) or 0
-    if index > 0 then call(EditMacro, index, CRAFT_MACRO, 'INV_Misc_LeatherScrap_03', body) end
+    if index > 0 then editMacro(index, CRAFT_MACRO, 'INV_Misc_LeatherScrap_03', body) end
 end
 local function openBody()
     local name = professionName()
     return name and ('/cast '..name) or '/run print("SanTTos: aprenda Couraria")'
 end
+-- 08/12: o aviso "janela aberta" ficava ligado de uma vez anterior (o evento de fechar não vinha),
+-- o app achava a Couraria aberta, apertava o atalho e nada era fabricado. Agora a janela é conferida
+-- pelo próprio quadro na tela; o evento só vale se o cliente não tiver nenhum desses quadros.
+-- 14/12: em forma animal (gato/urso) a janela abre mas nada é fabricado: o jogo recusa fabricar
+-- metamorfoseado. O atalho sai da forma e fabrica. A volta à forma fica com o macro de ataque.
+local CRAFT_RUN = '/cancelform\n/run SanTTosFarm_Craft()'
+local function inForm()
+    return (number(call(GetShapeshiftForm)) or 0) > 0
+end
+local function tradeOpen()
+    local known = false
+    for _, name in ipairs({'TradeSkillFrame', 'ProfessionsFrame', 'ClassicTradeSkillFrame'}) do
+        local f = _G[name]
+        if type(f) == 'table' and type(f.IsShown) == 'function' then
+            known = true
+            local ok, shown = pcall(f.IsShown, f)
+            if ok and shown then return true end
+        end
+    end
+    if known then return false end
+    return craft.open
+end
+local function craftMode(open)
+    if open then return 'run', CRAFT_RUN end
+    return 'cast', openBody()
+end
+local function syncCraftMacro()
+    local open = tradeOpen()
+    local mode, body = craftMode(open)
+    if mode ~= craft.macroOpen and not boolean(call(InCombatLockdown)) and macrosReady() then
+        craft.macroOpen = mode
+        setCraftMacro(body)
+    end
+    return open
+end
 -- Chamado pelo macro (tecla = evento de hardware), com a janela da Couraria aberta.
 function SanTTosFarm_Craft()
+    if not tradeOpen() then
+        print('SanTTos: a janela da Couraria não está aberta; aperte o atalho de novo.')
+        syncCraftMacro()
+        return
+    end
     local count = math.floor(countItem(SCRAP)/3)
     if count < 1 then craft.nothing = true; craft.done = true; craft.seq = (craft.seq+1)%256; return end
     craft.made = countItem(LIGHT)
@@ -658,12 +736,13 @@ function SanTTosFarm_Craft()
     for i = 1, number(call(GetNumTradeSkills)) or 0 do
         local link = text(call(GetTradeSkillItemLink, i))
         if link and tonumber(link:match('item:(%d+)')) == LIGHT then
-            call(DoTradeSkill, i, count)
+            act('DoTradeSkill', DoTradeSkill, i, count)
             craft.working, craft.started = true, GetTime and GetTime() or 0
             return
         end
     end
-    print('SanTTos: não achei a receita de Light Leather na Couraria.')
+    print('SanTTos: não achei a receita de Light Leather na Couraria (C_TradeSkillUI='
+        ..tostring(C_TradeSkillUI ~= nil)..', GetNumTradeSkills='..tostring(type(GetNumTradeSkills) == 'function')..').')
     craft.nothing, craft.done = true, true
     craft.seq = (craft.seq+1)%256
 end
@@ -686,17 +765,21 @@ end
 local function craftEvent(event, unit)
     if event == 'TRADE_SKILL_SHOW' then
         craft.open, craft.done, craft.nothing = true, false, false
-        setCraftMacro('/run SanTTosFarm_Craft()')
+        craft.macroOpen = 'run'
+        setCraftMacro(CRAFT_RUN)
     elseif event == 'TRADE_SKILL_CLOSE' then
         craft.open = false
-        setCraftMacro(openBody())
+        local mode, body = craftMode(false)
+        craft.macroOpen = mode
+        setCraftMacro(body)
     elseif event == 'UNIT_SPELLCAST_SUCCEEDED' and unit == 'player' and craft.working then
         craft.lastCast = GetTime and GetTime() or 0
     end
 end
 local function craftValue()
     local scraps = countItem(SCRAP)
-    local state = (craft.open and 1 or 0) + (craft.working and 2 or 0) + (craft.done and 4 or 0)
+    local open = syncCraftMacro()
+    local state = (open and 1 or 0) + (craft.working and 2 or 0) + (craft.done and 4 or 0)
         + ((craft.nothing or scraps < 3 or not professionName()) and 8 or 0)
     return state, keyVK('MACRO '..CRAFT_MACRO), craft.seq
 end
@@ -705,7 +788,7 @@ local function setupCraft()
     if not professionName() then print('SanTTos: você ainda não tem Couraria.'); return end
     local index = number(call(GetMacroIndexByName, CRAFT_MACRO)) or 0
     if index == 0 then
-        index = number(call(CreateMacro, CRAFT_MACRO, 'INV_Misc_LeatherScrap_03', openBody(), nil)) or 0
+        index = number(act('CreateMacro '..tostring(CRAFT_MACRO), CreateMacro, CRAFT_MACRO, 'INV_Misc_LeatherScrap_03', openBody(), nil)) or 0
     else
         setCraftMacro(openBody())
     end
@@ -717,8 +800,8 @@ local function setupCraft()
             if not action or action == '' then key = candidate; break end
         end
         if not key then print('SanTTos: F6, F7, F9–F12 e o teclado numérico estão ocupados. Libere uma tecla e repita.'); return end
-        call(SetBindingMacro, key, CRAFT_MACRO)
-        call(SaveBindings, number(call(GetCurrentBindingSet)) or 1)
+        act('SetBindingMacro '..tostring(CRAFT_MACRO), SetBindingMacro, key, CRAFT_MACRO)
+        act('SaveBindings', SaveBindings, number(call(GetCurrentBindingSet)) or 1)
     end
     print('SanTTos: Light Leather no vendedor ligado. Atalho '..key..'.')
 end
@@ -728,12 +811,14 @@ end
 local MAIL_MACRO = 'STFCorreio'
 -- 01/12: com a Tecla de interação ligada o F pegava o cadáver ao lado em vez do agressor (esfolava
 -- apanhando). Ela fica desligada e só liga no correio: o macro fechado faz /console ... 3.
-local MAIL_CLOSED_BODY = '/console SoftTargetInteract 3\n/cleartarget'
+-- 11/12: o "/console SoftTargetInteract 3" do macro não ligava a Tecla de interação (ficava 0);
+-- pelo /run SetCVar ligou e a caixa abriu. O macro fechado agora chama o addon.
+local MAIL_CLOSED_BODY = '/run SanTTosFarm_MailPrep()\n/cleartarget'
 local softSince = nil
 local function softInteract(value)
     if boolean(call(InCombatLockdown)) then return end
     local set = (C_CVar and C_CVar.SetCVar) or SetCVar
-    call(set, 'SoftTargetInteract', tostring(value))
+    act('SetCVar SoftTargetInteract', set, 'SoftTargetInteract', tostring(value))
 end
 local mail = {open=false, sending=false, done=false, error=false, seq=0, batch=0, sent=0, alt=false}
 -- Se "Nome Sobrenome" não for aceito, tenta "Nome-Sobrenome" (o sobrenome ocupa o lugar do reino).
@@ -755,7 +840,7 @@ end
 local function setMailMacro(body)
     if boolean(call(InCombatLockdown)) then return end
     local index = number(call(GetMacroIndexByName, MAIL_MACRO)) or 0
-    if index > 0 then call(EditMacro, index, MAIL_MACRO, 'INV_Letter_15', body) end
+    if index > 0 then editMacro(index, MAIL_MACRO, 'INV_Letter_15', body) end
 end
 local function finishMail(errorText)
     mail.sending = false
@@ -769,19 +854,73 @@ local function finishMail(errorText)
     end
     mail.seq = (mail.seq + 1) % 256
 end
+-- 10/12: o aviso "correio aberto" ficava ligado de uma vez anterior; o app pulava a abertura da caixa
+-- e mandava enviar com o correio fechado. Agora vale o quadro do correio na tela.
+local MAIL_RUN = '/run SanTTosFarm_Mail()'
+function SanTTosFarm_MailPrep()
+    softSince = nil
+    softInteract(3)
+end
+-- Destaque da Tecla de interação (0.7.24): bit 20 = algo destacado; bit 21 = parece caixa de correio;
+-- bit 22 = este addon informa o destaque. Vai no campo do Target Last Target (pacote principal).
+local MAILBOX_WORDS = {'mailbox', 'correio', 'buz', 'briefkasten', 'lettres', 'posta', 'почтов'}
+local function softValue()
+    local value = 4194304 + (inForm() and 8388608 or 0)   -- bit 23: em forma animal (informativo)
+    local name = text(call(UnitName, 'softinteract'))
+    if name and name ~= '' then
+        value = value + 1048576
+        local lower = name:lower()
+        for _, word in ipairs(MAILBOX_WORDS) do
+            if lower:find(word, 1, true) then value = value + 2097152; break end
+        end
+    end
+    return value
+end
+local function mailOpen()
+    local f = _G.MailFrame
+    if type(f) == 'table' and type(f.IsShown) == 'function' then
+        local ok, shown = pcall(f.IsShown, f)
+        return (ok and shown) and true or false
+    end
+    return mail.open
+end
+local function syncMailMacro()
+    local open = mailOpen()
+    if open ~= mail.macroOpen and not boolean(call(InCombatLockdown)) and macrosReady() then
+        if open and not mail.macroOpen then
+            -- caixa acabou de abrir (mesmo se o evento não veio): começa um envio novo
+            mail.done, mail.error, mail.sending, mail.sent, mail.retry = false, false, false, 0, false
+        end
+        mail.macroOpen = open
+        setMailMacro(open and MAIL_RUN or MAIL_CLOSED_BODY)
+    end
+    return open
+end
 -- Chamado pelo macro (tecla = evento de hardware) com a caixa de correio aberta. Um envio por tecla.
 function SanTTosFarm_Mail()
-    if not mail.open or mail.sending then return end
+    if not mailOpen() then
+        print('SanTTos: a caixa de correio não está aberta.')
+        syncMailMacro()
+        return
+    end
+    if mail.sending then return end
     local to = mailName()
     if not to or to == '' then finishMail('digite /stf correio Nome Sobrenome no WoW.'); return end
     if mail.retry then
         -- os itens continuam anexados do envio que falhou: só reenvia com o outro formato de nome
-        mail.retry, mail.sending = false, true
-        call(SendMail, to, 'SanTTos: couro', '')
+        mail.retry, mail.sending, mail.sendAt = false, true, GetTime and GetTime() or 0
+        act('SendMail', SendMail, to, 'SanTTos: couro', '')
+        return
+    end
+    if text(call(GetSendMailItem, 1)) then
+        -- Itens ainda anexados de um envio sem resposta: só manda de novo, sem anexar por cima.
+        mail.sending, mail.sendAt = true, GetTime and GetTime() or 0
+        act('SendMail', SendMail, to, 'SanTTos: couro', '')
         return
     end
     if type(MailFrameTab_OnClick) == 'function' and MailFrameTab2 then pcall(MailFrameTab_OnClick, MailFrameTab2, 2) end
     local pickup = (C_Container and C_Container.PickupContainerItem) or PickupContainerItem
+    lastAct, lastActAt = 'PickupContainerItem (correio)', (GetTime and GetTime() or 0)
     local attached = 0
     for bagID = 0, lastBag() do
         for slot = 1, containerSlots(bagID) do
@@ -792,7 +931,7 @@ function SanTTosFarm_Mail()
                 mail.items[itemID] = (mail.items[itemID] or 0) + ((info and number(info.stackCount)) or 1)
                 call(pickup, bagID, slot)
                 attached = attached + 1
-                call(ClickSendMailItemButton, attached)
+                act('ClickSendMailItemButton', ClickSendMailItemButton, attached)
             end
         end
     end
@@ -810,15 +949,17 @@ function SanTTosFarm_Mail()
         end
         finishMail(); return
     end
-    mail.sending, mail.batch = true, attached
-    call(SendMail, to, 'SanTTos: couro', '')
+    mail.sending, mail.batch, mail.sendAt = true, attached, GetTime and GetTime() or 0
+    act('SendMail', SendMail, to, 'SanTTos: couro', '')
 end
 local function mailEvent(event)
     if event == 'MAIL_SHOW' then
         mail.open, mail.done, mail.error, mail.sending, mail.sent, mail.retry = true, false, false, false, 0, false
-        setMailMacro('/run SanTTosFarm_Mail()')
+        mail.macroOpen = true
+        setMailMacro(MAIL_RUN)
     elseif event == 'MAIL_CLOSED' then
         mail.open, mail.sending = false, false
+        mail.macroOpen = false
         setMailMacro(MAIL_CLOSED_BODY)
         softInteract(0)
     elseif event == 'MAIL_SEND_SUCCESS' and mail.sending then
@@ -829,7 +970,13 @@ local function mailEvent(event)
         for itemID, qty in pairs(mail.items or {}) do day.mailed[itemID] = (day.mailed[itemID] or 0) + qty end
         mail.items = nil
         ledgerMoney = number(call(GetMoney))
-        if mailableCount() == 0 then finishMail() else mail.seq = (mail.seq + 1) % 256 end
+        if mailableCount() == 0 then finishMail()
+        else
+            -- 13/12: o 2º envio na mesma janela ficava sem resposta. Fecha a caixa; o app
+            -- reabre e manda o próximo lote, até acabar o couro.
+            mail.seq = (mail.seq + 1) % 256
+            act('CloseMail', CloseMail)
+        end
     elseif event == 'MAIL_FAILED' and mail.sending then
         call(ClearCursor)
         mail.items = nil
@@ -842,11 +989,120 @@ local function mailEvent(event)
         finishMail('o envio falhou (nome certo? mesmo primeiro nome do remetente? dinheiro para o selo?).')
     end
 end
+-- ------------------------------------------------------------------ corpos pendentes (0.7.20)
+-- Com 3 ou mais mobs, o último alvo e o foco só alcançam dois corpos. O addon anota
+-- quem atacou o Druida (alvo, foco, placas de nome) e o macro STFCorpo seleciona pelo nome
+-- um corpo ainda não coletado: "/targetexact Nome", com rodízio quando há nomes
+-- diferentes. Só seleciona; quem confere se o corpo é mesmo pendente é o app.
+local CORPSE_MACRO = 'STFCorpo'
+local CORPSE_ICON = 'INV_Misc_Pelt_Wolf_01'
+local CORPSE_TTL = 150
+local corpses = {kills={}, turn=0, count=0, nextSync=0}
+local function corpseNow() return GetTime and GetTime() or 0 end
+-- 11/12: registrar o registro de combate (COMBAT_LOG_EVENT_UNFILTERED) é proibido a addons neste
+-- cliente (taint.log apontou o RegisterEvent). Agora a lista vem de quem é visto atacando o Druida:
+-- alvo, foco e placas de nome. Quem fugir vivo fica na lista até expirar; o app só coleta cadáver.
+local function corpseWatch(unit, now)
+    local guid = text(call(UnitGUID, unit))
+    if not guid or not guid:match('^Creature%-') then return end
+    local known = corpses.kills[guid]
+    if known then known.at = now; return end
+    if boolean(call(UnitCanAttack, 'player', unit)) ~= true or boolean(call(UnitIsDeadOrGhost, unit)) ~= false then return end
+    local attacking = boolean(call(UnitIsUnit, unit..'target', 'player'))
+    local threat = number(call(UnitThreatSituation, 'player', unit))
+    if not attacking and not (threat and threat >= 2) then return end
+    local name = text(call(UnitName, unit))
+    if not name or name == '' then return end
+    corpses.seq = (corpses.seq or 0) + 1
+    corpses.kills[guid] = {name=name, at=now, order=corpses.seq}
+end
+local function corpseScan(now)
+    if boolean(call(UnitAffectingCombat, 'player')) ~= true then return end
+    corpseWatch('target', now); corpseWatch('focus', now)
+    for i = 1, 40 do
+        if boolean(call(UnitExists, 'nameplate'..i)) then corpseWatch('nameplate'..i, now) end
+    end
+end
+local function corpseTarget()
+    local guid = text(call(UnitGUID, 'target'))
+    if guid and corpses.kills[guid] and boolean(call(UnitIsDeadOrGhost, 'target')) then return guid end
+    return nil
+end
+local function corpseLooted()
+    local guid = corpseTarget()
+    if guid then corpses.kills[guid].looted = true; corpses.nextSync = 0 end
+end
+local function corpseSkinned()
+    local guid = corpseTarget()
+    if guid then corpses.kills[guid] = nil; corpses.nextSync = 0 end
+end
+function SanTTosFarm_Corpse()
+    -- Segunda linha do macro: se o nome não trouxe um corpo pendente, a próxima tenta outro nome.
+    if not corpseTarget() then corpses.turn = corpses.turn + 1; corpses.nextSync = 0 end
+end
+local function corpseBody()
+    local list, names, seen = {}, {}, {}
+    for _, kill in pairs(corpses.kills) do list[#list+1] = kill end
+    table.sort(list, function(a, b) return a.order < b.order end)
+    for _, kill in ipairs(list) do
+        if not seen[kill.name] then seen[kill.name] = true; names[#names+1] = kill.name end
+    end
+    if #names == 0 then return '/run SanTTosFarm_Corpse()' end
+    return '/targetexact '..names[corpses.turn % #names + 1]..'\n/run SanTTosFarm_Corpse()'
+end
+local function corpseTick()
+    local now = corpseNow()
+    if now < corpses.nextSync then return end
+    corpses.nextSync = now + .25
+    corpseScan(now)
+    local count = 0
+    for guid, kill in pairs(corpses.kills) do
+        if now - kill.at > CORPSE_TTL then corpses.kills[guid] = nil else count = count + 1 end
+    end
+    -- Corpo já saqueado que não mostra esfola (não esfolável): sai da lista.
+    local guid = corpseTarget()
+    if guid and corpses.kills[guid].looted and boolean(call(UnitAffectingCombat, 'player')) == false
+        and corpseSkinState() == false then
+        corpses.kills[guid] = nil; count = count - 1
+    end
+    corpses.count = count
+    if boolean(call(InCombatLockdown)) ~= false or not macrosReady() then return end
+    local body = corpseBody()
+    local index = number(call(GetMacroIndexByName, CORPSE_MACRO)) or 0
+    if index == 0 then
+        if count == 0 or corpses.failed then return end
+        index = number(act('CreateMacro '..tostring(CORPSE_MACRO), CreateMacro, CORPSE_MACRO, CORPSE_ICON, body, nil)) or 0
+        if index == 0 then
+            corpses.failed = true
+            print('SanTTos: não consegui criar o macro STFCorpo (limite de macros gerais cheio?). Sem ele, só 2 corpos por luta.')
+            return
+        end
+        corpses.body = body
+    elseif body ~= corpses.body then
+        editMacro(index, CORPSE_MACRO, CORPSE_ICON, body)
+        corpses.body = body
+    end
+    if corpses.bound or text(call(GetBindingKey, 'MACRO '..CORPSE_MACRO)) then return end
+    corpses.bound = true      -- uma tentativa por sessão
+    for _, candidate in ipairs(SERVICE_KEYS) do
+        local action = text(call(GetBindingAction, candidate))
+        if not action or action == '' then
+            act('SetBindingMacro '..tostring(CORPSE_MACRO), SetBindingMacro, candidate, CORPSE_MACRO)
+            act('SaveBindings', SaveBindings, number(call(GetCurrentBindingSet)) or 1)
+            print('SanTTos: macro STFCorpo no atalho '..candidate..' (coleta o 3º corpo em diante).')
+            return
+        end
+    end
+    print('SanTTos: sem tecla livre (F6, F7, F9–F12, teclado numérico) para o macro STFCorpo. Associe uma tecla a ele para coletar o 3º corpo em diante.')
+end
+local function corpseValue()
+    return 256*keyVK('MACRO '..CORPSE_MACRO) + 65536*math.min(math.max(corpses.count, 0), 15)
+end
 local function softGuard()
     local get = (C_CVar and C_CVar.GetCVar) or GetCVar
     local value = tonumber(text(call(get, 'SoftTargetInteract')) or '0') or 0
     local now = GetTime and GetTime() or 0
-    if value > 0 and not mail.open then
+    if value > 0 and not mailOpen() then
         softSince = softSince or now
         if now - softSince > 15 then softInteract(0); softSince = nil end
     else
@@ -869,7 +1125,7 @@ end
 local function setClickToMove(value)
     if boolean(call(InCombatLockdown)) then return false end
     local set = (C_CVar and C_CVar.SetCVar) or SetCVar
-    call(set, 'autoInteract', value)
+    act('SetCVar autoInteract', set, 'autoInteract', value)
     return true
 end
 local function fishingStarted()
@@ -885,7 +1141,16 @@ local function fishingGuard()
 end
 
 local function mailValue()
-    local state = (mail.open and 1 or 0) + (mail.sending and 2 or 0) + (mail.done and 4 or 0) + (mail.error and 8 or 0)
+    local open = syncMailMacro()
+    if not open then mail.sending = false end
+    -- 12/12: um envio ficou sem resposta (nem sucesso nem falha) e travou o correio. Depois de 8 s
+    -- solta o envio; o app aperta o atalho de novo e os itens ainda anexados vão no próximo.
+    if mail.sending and (GetTime and GetTime() or 0)-(mail.sendAt or 0) > 8 then
+        mail.sending = false
+        mail.seq = (mail.seq + 1) % 256
+        print('SanTTos: o correio não respondeu ao envio; tentando de novo.')
+    end
+    local state = (open and 1 or 0) + (mail.sending and 2 or 0) + (mail.done and 4 or 0) + (mail.error and 8 or 0)
     return state, keyVK('MACRO '..MAIL_MACRO), mail.seq
 end
 local function setupMail(name)
@@ -900,7 +1165,7 @@ local function setupMail(name)
     vendorDB().vendor.mailTo = name
     local index = number(call(GetMacroIndexByName, MAIL_MACRO)) or 0
     if index == 0 then
-        index = number(call(CreateMacro, MAIL_MACRO, 'INV_Letter_15', MAIL_CLOSED_BODY, nil)) or 0
+        index = number(act('CreateMacro '..tostring(MAIL_MACRO), CreateMacro, MAIL_MACRO, 'INV_Letter_15', MAIL_CLOSED_BODY, nil)) or 0
     else
         setMailMacro(MAIL_CLOSED_BODY)
     end
@@ -912,8 +1177,8 @@ local function setupMail(name)
             if not action or action == '' then key = candidate; break end
         end
         if not key then print('SanTTos: F6, F7, F9–F12 e o teclado numérico estão ocupados. Libere uma tecla e repita.'); return end
-        call(SetBindingMacro, key, MAIL_MACRO)
-        call(SaveBindings, number(call(GetCurrentBindingSet)) or 1)
+        act('SetBindingMacro '..tostring(MAIL_MACRO), SetBindingMacro, key, MAIL_MACRO)
+        act('SaveBindings', SaveBindings, number(call(GetCurrentBindingSet)) or 1)
     end
     print('SanTTos: couro e tecido vão pelo correio para '..name..'. Atalho '..key..'.')
 end
@@ -939,6 +1204,11 @@ local function vendorCommand(message)
         return true
     end
     if verb == 'diagnostico' or verb == 'diag' then
+        for i, b in ipairs(database().blocked or {}) do
+            if i > 3 then break end
+            print('SanTTos: bloqueio '..i..': '..tostring(b.fn)..' ('..tostring(b.kind)..') em '..tostring(b.when)
+                ..'; última ação: '..tostring(b.last))
+        end
         local total, sell, keep = 0, 0, 0
         for bagID = 0, lastBag() do
             for slot = 1, containerSlots(bagID) do
@@ -1060,10 +1330,32 @@ local function navValues(heartbeat)
     values[18]=checksum(values)
     return values
 end
+local blockedShown = {}
+local function noteBlocked(event, fn)
+    fn = text(fn) or '?'
+    local now = GetTime and GetTime() or 0
+    local parts = {}
+    for i, h in ipairs(actHistory) do
+        if i > 3 then break end
+        parts[#parts+1] = string.format('%s há %.0f s', h[1], now - h[2])
+    end
+    local recent = #parts > 0 and table.concat(parts, '; ') or 'nenhuma desde que entrou no jogo'
+    local kind = event == 'ADDON_ACTION_FORBIDDEN' and 'proibida' or 'bloqueada em combate'
+    local db = database()
+    db.blocked = db.blocked or {}
+    table.insert(db.blocked, 1, {fn=fn, kind=kind, last=recent, when=(date and date('%d/%m %H:%M:%S')) or ''})
+    while #db.blocked > 10 do table.remove(db.blocked) end
+    if not blockedShown[fn] then
+        blockedShown[fn] = true
+        print('SanTTos: o WoW barrou a função '..fn..' ('..kind..'). Últimas ações do addon: '..recent
+            ..'. Clique em Ignore e mande esta linha para o Claude.')
+    end
+end
 frame:SetScript('OnEvent', function(self, event, ...)
     pcall(craftEvent, event, ...)
     if event == 'PLAYER_MONEY' or event == 'PLAYER_ENTERING_WORLD' then pcall(ledgerMoneyEvent, vendor.open) end
     pcall(mailEvent, event)
+    if event == 'PLAYER_ENTERING_WORLD' then macrosReadyAt = (GetTime and GetTime() or 0) + 8 end
     if event == 'PLAYER_REGEN_DISABLED' then observedCombat=true
     elseif event == 'PLAYER_REGEN_ENABLED' then observedCombat=false
     elseif event == 'PLAYER_STARTED_MOVING' then observedMoving=true
@@ -1075,7 +1367,7 @@ frame:SetScript('OnEvent', function(self, event, ...)
         if name == 'SanTTosFarmTelemetry' then database() end
     elseif event == 'UI_SCALE_CHANGED' or event == 'DISPLAY_SIZE_CHANGED' then scale()
     elseif event == 'LOOT_OPENED' then state.lootOpen=true; state.lootOpenSeq=nextCount(state.lootOpenSeq)
-        recordYield()
+        recordYield(); pcall(corpseLooted)
     elseif event == 'LOOT_CLOSED' then state.lootOpen=false; state.loot=nextCount(state.loot)
     elseif event == 'BAG_UPDATE_DELAYED' then state.bag=nextCount(state.bag)
     elseif event == 'MERCHANT_SHOW' then vendorOpened()
@@ -1083,7 +1375,8 @@ frame:SetScript('OnEvent', function(self, event, ...)
     elseif event == 'BANKFRAME_CLOSED' then bank.open=false; bank.working=false
     elseif event == 'MERCHANT_CLOSED' then vendor.open=false; vendor.selling=false
     elseif event == 'ADDON_ACTION_BLOCKED' or event == 'ADDON_ACTION_FORBIDDEN' then
-        local name = ...
+        local name, fn = ...
+        if name == 'SanTTosFarmTelemetry' then pcall(noteBlocked, event, fn) end
         if name == 'SanTTosFarmTelemetry' and vendor.open then
             vendor.blocked=true; vendor.selling=false
             print('SanTTos: o WoW bloqueou a venda automática. Venda manualmente desta vez.')
@@ -1096,6 +1389,7 @@ frame:SetScript('OnEvent', function(self, event, ...)
         local id, message = ...
         message = text(message)
         if message then state.error=nextCount(state.error); state.errorKind=errorKind(message) end
+        if message and craft.working then print('SanTTos: a Couraria recusou: '..message) end
     elseif event:find('^UNIT_SPELLCAST') then
         local unit, castGUID, spellID = ...
         unit, castGUID, spellID = text(unit), text(castGUID), number(spellID)
@@ -1114,6 +1408,7 @@ frame:SetScript('OnEvent', function(self, event, ...)
                 local id, token, level = state.pendingNpc, state.pendingToken, state.pendingLevel
                 if not castGUID or castGUID ~= state.pendingCast then id=0; token=0; level=0 end
                 state.skin=nextCount(state.skin); state.skinNpc=id; state.skinToken=token
+                pcall(corpseSkinned)
                 state.skinRank=skinSkill()
                 if id > 0 and level > 0 and state.skinRank > 0 then
                     database().known[id]={skinnable=true, rank=state.skinRank, level=level}
@@ -1146,6 +1441,8 @@ frame:SetScript('OnUpdate', function(self, dt)
     pcall(craftTick)
     pcall(softGuard)
     pcall(fishingGuard)
+    pcall(corpseTick)
+    pcall(bankMacroUpgrade)
     if elapsed < .10 then return end
     elapsed=0; state.heartbeat=nextCount(state.heartbeat)
     local flags, caps = 0, 0
@@ -1226,7 +1523,7 @@ frame:SetScript('OnUpdate', function(self, dt)
         targetLevel,number(call(UnitLevel,'player')) or 0,free,
         state.loot,state.bag,state.cast,state.lastSpell,state.skin,state.skinNpc,state.skinToken,state.skinRank,
         state.casting,rangeState,number(call(UnitReaction,'target','player')) or 0,knownState,knownRank,
-        state.errorKind,state.error,keyVK('INTERACTTARGET'),keyVK('TARGETNEARESTENEMY'),keyVK('TARGETLASTTARGET'),
+        state.errorKind,state.error,keyVK('INTERACTTARGET'),keyVK('TARGETNEARESTENEMY'),keyVK('TARGETLASTTARGET')+(select(2, pcall(corpseValue)) or 0)+(select(2, pcall(softValue)) or 0),
         keyVK('MOVEBACKWARD')+256*keyVK('FOCUSTARGET')+65536*keyVK('TARGETFOCUS'),rank,cvar('autoInteract'),cvar('autoLootDefault'),spellID,session,state.lootOpenSeq}
     values[36]=checksum(values)
     for i,value in ipairs(values) do
@@ -1254,6 +1551,6 @@ SlashCmdList.SANTTOSFARM=function(message)
     if vendorCommand(message) then return end
     if message == 'off' then frame:Hide(); return end
     if message == 'on' then frame:Show(); return end
-    print('SanTTos 0.7.15: comando não reconhecido ('..message..'). Use: /stf correio Nome Sobrenome | /stf couro | /stf diagnostico | /stf vendedor | /stf banco (com o NPC no alvo) | /stf vender, naovender, guardar, '
+    print('SanTTos 0.7.29: comando não reconhecido ('..message..'). Use: /stf correio Nome Sobrenome | /stf couro | /stf diagnostico | /stf vendedor | /stf banco (com o NPC no alvo) | /stf vender, naovender, guardar, '
         ..'naoguardar [item] | /stf lista | /stf amplo, brancos, verdes, consertar on|off | /stf on | /stf off')
 end

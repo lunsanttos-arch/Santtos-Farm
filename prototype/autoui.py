@@ -132,11 +132,12 @@ def _run_automatic(app, hwnd, profile, live):
                         if decision.action == 'last' and packet.last_vk == attack_vk:
                             raise RuntimeError('Use uma tecla diferente da macro para Target Last Target.')
                         pair_keys = {'set_focus':packet.focus_set_vk, 'get_focus':packet.focus_get_vk,
-                                     'last':packet.last_vk, 'next':packet.next_vk}
+                                     'last':packet.last_vk, 'next':packet.next_vk, 'corpse':packet.corpse_vk}
                         if decision.action in pair_keys and pair_keys[decision.action] in (0, 0x77, attack_vk, packet.interact_vk, packet.back_vk):
                             raise RuntimeError('Confira os atalhos de seleção, foco, movimento e macro.')
                         action_keys = {'set_focus':key_names.get(packet.focus_set_vk), 'get_focus':key_names.get(packet.focus_get_vk), 'last': key_names.get(packet.last_vk), 'attack': profile['keys']['attack'], 'interact': key_names.get(packet.interact_vk),
-                                       'next': key_names.get(packet.next_vk), 'back': last_back}
+                                       'next': key_names.get(packet.next_vk), 'back': last_back,
+                                       'corpse': key_names.get(packet.corpse_vk)}
                         if app.windows_api.geometry(hwnd) != profile['geometry']:
                             raise RuntimeError('A janela mudou antes do comando automático.')
                         if decision.action == 'interact':

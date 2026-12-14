@@ -74,6 +74,27 @@ class RegressionTests(unittest.TestCase):
         self.assertIn('1 corpo(s) não puderam', r.final.reason)
         self.assertFalse(r.world.combat)
 
+    def test_corpse_macro_collects_every_corpse_beyond_last_target_and_focus(self):
+        # 10/12: "quando mata mais de 2 mobs, esfola somente dois". O macro STFCorpo
+        # (addon 0.7.20) seleciona pelo nome os corpos que o último alvo e o foco não alcançam.
+        for npcs in ((3124, 3124, 3124, 3124), (3273, 3272, 3272, 3124)):
+            with self.subTest(npcs=npcs):
+                mobs = [Mob(1, npc_id=npcs[0], pos=(10, 0), social=(2, 3, 4)), Mob(2, npc_id=npcs[1], pos=(12, 3)),
+                        Mob(3, npc_id=npcs[2], pos=(12, -3)), Mob(4, npc_id=npcs[3], pos=(9, 4))]
+                cfg = SimConfig(corpse_key=True, known_npcs=tuple(set(npcs)))
+                r = run(policy('cycle'), World(mobs, cfg), stop_on_next_after=0)
+                self.assertEqual(r.final.state, 'CONCLUÍDO', r.final.reason)
+                self.assertEqual(r.skinned, {1, 2, 3, 4}, r.final.reason)
+                self.assertIn('4 de 4', r.final.reason)
+                self.assertIn('corpse', [a for _, a, _ in r.actions])
+
+    def test_corpse_macro_never_attacks_a_live_mob_with_the_same_name(self):
+        mobs = [Mob(1, pos=(10, 0), social=(2, 3)), Mob(2, pos=(12, 3)), Mob(3, pos=(12, -3)),
+                Mob(9, pos=(6, 6))]      # mesmo nome, vivo, sem aggro: o /targetexact pode pegá-lo
+        r = run(policy('cycle'), World(mobs, SimConfig(corpse_key=True)), stop_on_next_after=0)
+        self.assertNotIn(9, [t for _, a, t in r.actions if a in ('attack', 'interact')])
+        self.assertTrue(r.world.mobs[9].alive)
+
 
 class TransitionLogTests(unittest.TestCase):
     def test_every_state_change_is_logged_with_context(self):

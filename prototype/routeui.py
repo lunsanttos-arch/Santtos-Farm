@@ -102,7 +102,10 @@ def _run_grind(app, hwnd, profile, route_path, errand=None):
     def lost_focus():
         app.windows_api.release()
         policy.nav.forward = False
-    app.log.info(json.dumps({'event': 'route_start', 'route': route.name, 'points': len(route.waypoints),
+    from . import __version__, __addon_version__
+    keys_logged = False
+    app.log.info(json.dumps({'event': 'route_start', 'app': __version__, 'addon': __addon_version__,
+                             'route': route.name, 'points': len(route.waypoints),
                              'amarelos': settings.allow_neutral, 'niveis_acima': settings.level_above,
                              'so_couro_conhecido': settings.require_known_skin}, ensure_ascii=False))
     import mss
@@ -137,6 +140,14 @@ def _run_grind(app, hwnd, profile, route_path, errand=None):
                     app.stop_event.wait(.15)
                     continue
                 nav = read_nav(frame, reader.box)
+                if not keys_logged:
+                    # 11/12: diz no registro quais atalhos o addon informou (diagnóstico).
+                    keys_logged = True
+                    app.log.info(json.dumps({'event': 'route_keys', 'interagir': packet.interact_vk,
+                                             'tab': packet.next_vk, 'ultimo_alvo': packet.last_vk,
+                                             'foco': [packet.focus_set_vk, packet.focus_get_vk],
+                                             'corpos': packet.corpse_vk, 'destaque': packet.soft_api},
+                                            ensure_ascii=False))
                 decision = policy.step(base, packet, nav)
                 recorder.record(decision, packet, base)
                 app.events.put(('auto_tick', base, packet, decision, True, None))
@@ -191,6 +202,7 @@ def execute(app, hwnd, action, packet, nav, names, keys):
     else:
         mapping = {'interact': packet.interact_vk, 'next': packet.next_vk, 'back': packet.back_vk,
                    'last': packet.last_vk, 'set_focus': packet.focus_set_vk, 'get_focus': packet.focus_get_vk,
+                   'corpse': getattr(packet, 'corpse_vk', 0),
                    'vendor': nav.vendor_vk, 'bank': nav.bank_vk, 'craft': nav.craft_vk, 'mail': nav.mail_vk}
         if action not in mapping:
             raise RuntimeError(f'Ação desconhecida: {action}')

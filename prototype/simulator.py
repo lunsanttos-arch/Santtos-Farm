@@ -71,6 +71,7 @@ class SimConfig:
     tab_order: tuple = ()        # força a ordem de Tab (tokens); vazio = mais próximo
     focus_keys: bool = True
     last_key: bool = True
+    corpse_key: bool = False     # addon 0.7.20: macro STFCorpo (/targetexact nome do corpo pendente)
     auto_attack_dps: float = 0.4
     macro_damage: float = 1.0
     player_speed: float = 7.0
@@ -100,8 +101,11 @@ class SimConfig:
     bank_full: bool = False
     sells_nothing: bool = False   # o addon não consegue vender (cliente sem a API)
     craft_api: bool = False       # addon 0.7.12 com Couraria e /stf couro feito
+    form_api: bool = False        # addon 0.7.27: sai da forma animal para fabricar
     mail_api: bool = False        # addon 0.7.13 com /stf correio Nome feito
     mail_error: bool = False      # nome errado: o envio falha
+    soft_api: bool = False        # addon 0.7.24: informa o destaque da Tecla de interação
+    mail_close_between: bool = False  # addon 0.7.26: fecha e reabre a caixa a cada lote
     scraps: int = 0               # espaços ocupados por Ruined Leather Scraps (3 viram 1)
 
 
@@ -115,6 +119,7 @@ class World:
         self.target = target if target is not None else (mobs[0].token if mobs else 0)
         self.last_target = 0
         self.focus = 0
+        self.corpse_turn = 0         # rodízio de nomes do macro STFCorpo
         self.follow = 0              # token perseguido pelo Click to Move
         self.auto_attack = False
         self.moving = False
@@ -148,10 +153,12 @@ class World:
         self.bank_open = False
         self.scraps = self.cfg.scraps
         self.craft_open = False
+        self.in_form = True
         self.craft_at = None
         self.crafted = False
         self.craft_seq = 0
         self.mail_open = False
+        self.soft_on = False          # SoftTargetInteract = 3 (ligado pelo macro do correio)
         self.mail_send_at = None
         self.mail_done = False
         self.mail_failed = False
@@ -242,8 +249,7 @@ class World:
                 return
             if t is None:
                 # Tecla de interação sem alvo: abre a caixa de correio na frente, se houver
-                box = [m for m in self.mobs.values() if m.friendly and m.service == 'mail'
-                       and self.dist(self.pos, m.pos) <= 10 and self.in_front(m)]   # alcance da Tecla de interação
+                box = self.soft_box()
                 if self.cfg.mail_api and box:
                     self.mail_open, self.mail_done, self.mail_failed = True, False, False
                     self.log('mail_open')
@@ -255,7 +261,8 @@ class World:
                 self.auto_attack = True
         elif action == 'mail' and self.cfg.mail_api:
             if not self.mail_open:
-                self.target = 0           # macro fechado: /cleartarget
+                self.target = 0           # macro fechado: liga a Tecla de interação e /cleartarget
+                self.soft_on = True
             elif self.mail_send_at is None and not self.mail_done:
                 if self.cfg.mail_error:
                     self.mail_failed = True
@@ -266,6 +273,8 @@ class World:
             if not self.craft_open:
                 self.craft_open, self.crafted = True, False
             elif self.craft_at is None:
+                if self.cfg.form_api:
+                    self.in_form = False          # "/cancelform" antes de fabricar
                 self.craft_at = self.now+1.0+.5*(self.scraps//3)
         elif action in ('vendor', 'bank'):
             near = [m for m in self.mobs.values() if m.friendly and m.service == action and not m.despawned
@@ -295,6 +304,43 @@ class World:
         elif action == 'get_focus':
             if self.cfg.focus_keys and self.mob(self.focus):
                 self.set_target(self.focus)
+        elif action == 'corpse' and self.cfg.corpse_key:
+            self.corpse_macro()
+
+    def soft_box(self, cone=None):
+        # Caixa de correio que a Tecla de interação alcança (perto e à frente).
+        if self.cfg.soft_api and not self.soft_on:
+            return []
+        limit = cone if cone is not None else self.cfg.tab_cone
+        out = []
+        for m in self.mobs.values():
+            if not (m.friendly and m.service == 'mail' and self.dist(self.pos, m.pos) <= 10):
+                continue
+            if limit is not None:
+                bearing = math.atan2(m.pos[1]-self.pos[1], m.pos[0]-self.pos[0])
+                if abs((bearing-self.facing+math.pi) % (2*math.pi)-math.pi) > limit:
+                    continue
+            out.append(m)
+        return out
+
+    def pending_corpses(self):
+        # O addon lista quem o Druida matou e ainda não foi esfolado (corpo esfolado some).
+        return [m for m in self.mobs.values() if not m.alive and not m.despawned and not m.friendly
+                and not (m.looted and (m.skinned or not m.skinnable))]
+
+    def corpse_macro(self):
+        names = sorted({m.npc_id for m in self.pending_corpses()})
+        if not names:
+            return
+        name = names[self.corpse_turn % len(names)]
+        # /targetexact: a unidade mais próxima com esse nome, viva ou morta.
+        same = [m for m in self.mobs.values() if m.npc_id == name and not m.despawned
+                and self.dist(self.pos, m.pos) <= TAB_RANGE]
+        if same:
+            self.set_target(min(same, key=lambda m: (self.dist(self.pos, m.pos), m.token)).token)
+        t = self.mob(self.target)
+        if not (t and t in self.pending_corpses()):
+            self.corpse_turn += 1         # /run SanTTosFarm_Corpse(): tenta o próximo nome
 
     def in_front(self, m):
         if self.cfg.tab_cone is None:
@@ -409,6 +455,10 @@ class World:
                 if self.leather == 0:
                     self.mail_done, self.mail_open = True, False
                     self.log('mailed', items=self.mailed)
+                elif self.cfg.mail_close_between:
+                    self.mail_open = False      # addon 0.7.26: fecha a caixa entre um lote e outro
+                    self.soft_on = False
+                    self.log('mail_batch', items=batch)
         if self.craft_at is not None and self.now >= self.craft_at:
             freed = self.scraps-self.scraps//3
             self.bags += freed
@@ -581,6 +631,11 @@ class World:
             reaction=t.reaction if t else 0, known_skin=int(known), known_rank=1 if known else 0,
             error_kind=self.error_kind, error_seq=self.error_seq,
             interact_vk=70, next_vk=9, last_vk=71 if self.cfg.last_key else 0, back_vk=83,
+            corpse_vk=75 if self.cfg.corpse_key else 0,
+            soft_interact=int(bool(self.cfg.soft_api and self.soft_box())),
+            soft_mail=int(bool(self.cfg.soft_api and self.soft_box())), soft_api=int(self.cfg.soft_api),
+            in_form=int(self.in_form),
+            corpse_pending=min(15, len(self.pending_corpses())) if self.cfg.corpse_key else 0,
             focus_set_vk=72 if self.cfg.focus_keys else 0, focus_get_vk=74 if self.cfg.focus_keys else 0,
             skill=1, click_to_move=1, auto_loot=1, attack_spell=0, session=1,
             loot_open_seq=self.loot_open_seq)

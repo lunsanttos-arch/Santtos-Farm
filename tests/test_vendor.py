@@ -415,6 +415,16 @@ class CraftLightLeatherTests(unittest.TestCase):
         self.assertTrue(any('Vendido' in m or 'voltando para a rota' in m for m in reasons(r)[sold_at:]))
         self.assertEqual(sum(1 for m in w.mobs.values() if m.skinned), 3)
 
+    def test_leaves_animal_form_to_craft_and_lets_the_attack_macro_shift_back(self):
+        """14/12: em forma animal o jogo recusa fabricar. Farma de Felino: o macro de ataque volta à forma."""
+        cfg = SimConfig(tab_cone=1.2, vendor_api=True, craft_api=True, form_api=True, soft_api=True,
+                        free_bags=3, junk_per_loot=1, scraps=6)
+        r, policy, w = play(mobs(3), cfg)
+        self.assertEqual(policy.crafts, 1, reasons(r)[-10:])
+        presses = [a for _, a, _ in r.actions if a == 'craft']
+        self.assertEqual(len(presses), 2, 'abre e fabrica (saindo da forma); não lança Forma de Urso')
+        self.assertEqual(sum(1 for m in w.mobs.values() if m.skinned), 3)
+
     def test_no_scraps_skips_crafting(self):
         cfg = SimConfig(tab_cone=1.2, vendor_api=True, craft_api=True, free_bags=3, junk_per_loot=1, scraps=0)
         r, policy, w = play(mobs(3), cfg)
@@ -448,11 +458,11 @@ def mail_route(vendor=True):
     return r
 
 
-def play_mail(world_mobs, cfg=None, r=None, limit=500, **kw):
+def play_mail(world_mobs, cfg=None, r=None, limit=500, box_at=(-36.5, -26.5), **kw):
     cfg = cfg or SimConfig(tab_cone=1.2, vendor_api=True, mail_api=True, free_bags=3, junk_per_loot=1,
                            leather_per_skin=1)
     npcs = [Mob(900, npc_id=3934, pos=VENDOR_AT, friendly=True, level=30, reaction=5),
-            Mob(902, npc_id=0, pos=(-36.5, -26.5), friendly=True, service='mail', level=1, reaction=5)]
+            Mob(902, npc_id=0, pos=box_at, friendly=True, service='mail', level=1, reaction=5)]
     w = World(world_mobs+npcs, cfg, target=0)
     policy = GrindPolicy(r or mail_route(), GrindSettings(survival=SurvivalSettings(food_key='8'),
                                                           **{'sell_below': 1, **kw}))
@@ -597,3 +607,83 @@ class ErrandButtonTests(unittest.TestCase):
         r, policy, w = self.run_errand('vendor', mobs_list=[Mob(7, pos=(-12, -4), aggro_at=-1.0)])
         self.assertEqual(w.sales, 1, reasons(r)[-8:])
         self.assertTrue(r.final.stop)
+
+
+class MailSeekTests(unittest.TestCase):
+    """11/12: o urso chegava ao correio de lado e a caixa não abria. O addon 0.7.24 diz se o jogo
+    destaca a caixa; sem destaque o urso gira até achar."""
+
+    def test_turns_until_the_game_highlights_the_mailbox(self):
+        cfg = SimConfig(tab_cone=0.4, vendor_api=True, mail_api=True, soft_api=True, free_bags=2,
+                        junk_per_loot=0, leather_per_skin=1)
+        npcs_box = (-31.0, -27.0)                 # ao lado de quem chega pelo caminho
+        w_mobs = mobs(3)
+        r, policy, w = play_mail(w_mobs, cfg, r=mail_route(vendor=False), box_at=npcs_box)
+        self.assertGreater(w.mailed, 0, reasons(r)[-10:])
+        acts = [a for _, a, _ in r.actions]
+        first = acts.index('mail')
+        self.assertIn('turn_left:0.25', acts[first:], 'girou procurando a caixa')
+        self.assertIn('interact', acts[acts.index('turn_left:0.25', first):])
+
+    def test_mailbox_out_of_reach_explains_where_to_record(self):
+        cfg = SimConfig(tab_cone=0.4, vendor_api=True, mail_api=True, soft_api=True, free_bags=2,
+                        junk_per_loot=0, leather_per_skin=1)
+        r, policy, w = play_mail(mobs(3), cfg, r=mail_route(vendor=False), box_at=(-60.0, -50.0))
+        self.assertTrue(r.final.stop)
+        self.assertIn('colado na caixa', r.final.reason)
+
+
+class MailKeepsFarmingTests(unittest.TestCase):
+    """12/12: depois do correio ele não voltava ao farm, e voltava em linha reta (prendia nas paredes)."""
+
+    def test_mail_failure_with_room_in_bags_goes_back_to_the_route(self):
+        cfg = SimConfig(tab_cone=1.2, vendor_api=True, mail_api=True, free_bags=3, junk_per_loot=1,
+                        leather_per_skin=1, mail_error=True)
+        r, policy, w = play_mail(mobs(4), cfg)
+        text = ' '.join(reasons(r))
+        self.assertIn('Seguindo sem o correio', text)
+        self.assertIn('De volta à rota', text)      # e farma de novo até encher as bolsas
+
+    def test_started_at_the_mailbox_walks_back_along_the_mail_path(self):
+        npcs = [Mob(902, npc_id=0, pos=(-36.5, -26.5), friendly=True, service='mail', level=1, reaction=5)]
+        w = World(mobs(2)+npcs, SimConfig(tab_cone=1.2), target=0)
+        w.pos = MAIL_AT
+        policy = GrindPolicy(mail_route(vendor=False), GrindSettings(survival=SurvivalSettings(food_key='8')))
+        r = run(policy, w, limit=200)
+        text = ' '.join(reasons(r))
+        self.assertIn('voltando pelo caminho do correio', text)
+        self.assertIn('De volta à rota', text)
+
+
+class MailBatchReopenTests(unittest.TestCase):
+    def test_reopens_the_box_for_each_batch_until_all_leather_is_sent(self):
+        cfg = SimConfig(tab_cone=1.2, vendor_api=True, mail_api=True, soft_api=True, mail_close_between=True,
+                        free_bags=14, junk_per_loot=0, leather_per_skin=13)
+        r, policy, w = play_mail(mobs(3), cfg, r=mail_route(vendor=False))
+        batches = [e for e in w.events if e['event'] == 'mail_batch']
+        self.assertGreaterEqual(len(batches), 1, reasons(r)[-12:])
+        self.assertGreater(w.mailed, 12)
+        self.assertEqual(policy.mails, len([e for e in w.events if e['event'] == 'mailed']))
+
+
+class MailReopenTests(unittest.TestCase):
+    """10/12: com a caixa fechada o app esperava 15 s e parava; agora abre de novo."""
+
+    def test_mailbox_closing_before_send_reopens_it(self):
+        cfg = SimConfig(tab_cone=1.2, vendor_api=True, mail_api=True, free_bags=2, junk_per_loot=0, leather_per_skin=1)
+        original_apply = World.apply
+        closed_once = {'done': False}
+
+        def apply(self, action):
+            out = original_apply(self, action)
+            if self.mail_open and not closed_once['done']:
+                closed_once['done'] = True
+                self.mail_open = False          # a caixa fecha sozinha uma vez
+            return out
+        World.apply = apply
+        try:
+            r, policy, w = play_mail(mobs(3), cfg, r=mail_route(vendor=False))
+        finally:
+            World.apply = original_apply
+        self.assertGreater(w.mailed, 0, reasons(r)[-8:])
+        self.assertGreaterEqual(len([e for e in w.events if e['event'] == 'mail_open']), 2, 'abriu a caixa de novo')
