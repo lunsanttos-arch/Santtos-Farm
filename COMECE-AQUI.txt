@@ -8,7 +8,9 @@ do que custa e depois voce vende o po e as essencias.
 3. Abra o leilao: ao lado aparece a janela SanTTos Leilao. Procurar > Comprar.
    Ele compra arma/armadura verde mais barata que a essencia que ela da
    (Lesser ou Greater Magic Essence, pelo preco do Auctionator).
-   1o clique confere o preco, 2o clique compra. O item vai para o correio.
+   1o clique confere o preco e se o item desencanta, 2o clique compra.
+   Visto verde = o jogo confirma que desencanta. Relogio amarelo = o jogo
+   nao disse, confira. O que nao desencanta nem aparece. Vai para o correio.
 4. Pegue no correio. Botao "Desencantar (N)": um clique por item.
    Ele so desencanta o que o addon comprou. Shift + arrastar move o botao.
 5. Venda o po e as essencias na aba Vender do Auctionator.

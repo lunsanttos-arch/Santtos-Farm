@@ -50,6 +50,14 @@ C_AuctionHouse = {
     GetItemSearchResultInfo = function(k, i) return busca[i] end,
     PlaceBid = function(id, valor) table.insert(lances, {id, valor}) end,
 }
+ITEM_DISENCHANT_NOT_DISENCHANTABLE = 'Cannot be disenchanted'
+ITEM_DISENCHANT_ANY_SKILL = 'Disenchantable'
+ITEM_DISENCHANT_MIN_SKILL = 'Disenchanting requires %s (%d)'
+-- tooltip por itemID ou por link: lista de textos
+dicas = {}
+local function linhas(t) local r = {}; for _, x in ipairs(t or {}) do r[#r + 1] = {leftText = x} end; return {lines = r} end
+C_TooltipInfo = {GetItemByID = function(id) return linhas(dicas[id]) end,
+                 GetHyperlink = function(link) return linhas(dicas[link]) end}
 bolsa = {}
 C_Container = {GetContainerNumSlots = function(b) return b == 0 and 16 or 0 end,
                GetContainerItemID = function(b, s) return bolsa[s] end}
@@ -131,7 +139,7 @@ class LeilaoTests(unittest.TestCase):
                      {auctionID = 8, buyoutAmount = 99999, quantity = 1},        -- acima do teto
                      {auctionID = 9, buyoutAmount = 10000, quantity = 1, containsOwnerItem = true}}
             evento('ITEM_SEARCH_RESULTS_UPDATED', {itemID = 300, itemLevel = 43})
-            assert(L.botaoComprar.text == 'Comprar por 1g 20s', L.botaoComprar.text)
+            assert(L.botaoComprar.text:find('Comprar por 1g 20s'), L.botaoComprar.text)
             L.comprar()                                   -- 2º clique: compra
             assert(#lances == 1 and lances[1][1] == 7 and lances[1][2] == 12000)
             assert(SanTTosLeilaoDB.paraDesencantar[300] == 1)
@@ -189,6 +197,46 @@ class LeilaoTests(unittest.TestCase):
             precos[10938] = nil; precos[10939] = nil; ultimaBusca = nil
             evento('AUCTION_HOUSE_SHOW'); L.procurar()
             assert(ultimaBusca == nil)
+        ''')
+
+    def test_reads_disenchant_line_from_item_tooltip(self):
+        self.lua.run('''
+            dicas[1] = {'Botas', 'Disenchanting requires Enchanting (25)'}
+            dicas[2] = {'Anel', '|cffff2020Cannot be disenchanted|r'}
+            dicas[3] = {'Capa', 'Disenchantable'}
+            dicas[4] = {'Elmo', 'Durability 40 / 40'}
+            assert(L.desencantavel(1) == true and L.desencantavel(2) == false)
+            assert(L.desencantavel(3) == true and L.desencantavel(4) == nil and L.desencantavel(nil) == nil)
+        ''')
+
+    def test_list_shows_signal_and_drops_items_the_game_says_wont_disenchant(self):
+        self.lua.run('''
+            dicas[600] = {'Luvas Baixas', 'Disenchanting requires Enchanting (1)'}
+            dicas[700] = {'Adaga Baixa', 'Cannot be disenchanted'}
+            evento('AUCTION_HOUSE_SHOW'); L.procurar()
+            browse = {{itemKey = {itemID = 600, itemLevel = 12}, minPrice = 2500},
+                      {itemKey = {itemID = 700, itemLevel = 18}, minPrice = 100},
+                      {itemKey = {itemID = 100, itemLevel = 12}, minPrice = 2800}}   -- tooltip não diz nada
+            evento('AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
+            assert(L.linhas[1].text:find('Luvas Baixas') and L.linhas[1].text:find('ReadyCheck%-Ready'), L.linhas[1].text)
+            assert(L.linhas[2].text:find('Botas Verdes') and L.linhas[2].text:find('ReadyCheck%-Waiting'), L.linhas[2].text)
+            assert(L.linhas[3].text == '')
+        ''')
+
+    def test_confirm_step_skips_an_auction_that_wont_disenchant(self):
+        self.lua.run('''
+            evento('AUCTION_HOUSE_SHOW'); L.procurar()
+            browse = {{itemKey = {itemID = 600, itemLevel = 12}, minPrice = 2000}}
+            evento('AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
+            L.comprar()
+            dicas['link-ruim'] = {'Luvas Baixas', 'Cannot be disenchanted'}
+            dicas['link-bom'] = {'Luvas Baixas', 'Disenchanting requires Enchanting (1)'}
+            busca = {{auctionID = 1, buyoutAmount = 2000, quantity = 1, itemLink = 'link-ruim'},
+                     {auctionID = 2, buyoutAmount = 2500, quantity = 1, itemLink = 'link-bom'}}
+            evento('ITEM_SEARCH_RESULTS_UPDATED', {itemID = 600, itemLevel = 12})
+            assert(L.botaoComprar.text:find('ReadyCheck%-Ready') and L.botaoComprar.text:find('Comprar por 25s'), L.botaoComprar.text)
+            L.comprar()
+            assert(#lances == 1 and lances[1][1] == 2)
         ''')
 
     def test_without_auctionator_it_explains_and_does_not_search(self):

@@ -8,8 +8,9 @@ STEPS = (
                 'No jogo, faça um scan completo no Auctionator: é dele que saem os preços.'),
     ('Procure', 'Abra o leilão. Ao lado aparece a janela SanTTos Leilão. Clique em Procurar: ele lista as armas '
                 'e armaduras verdes mais baratas que a essência que dão (Lesser ou Greater Magic Essence).'),
-    ('Compre', 'Clique em Comprar: o 1º clique confere o preço, o 2º compra. '
-               'Repita para os próximos. O item chega pelo correio.'),
+    ('Compre', 'Clique em Comprar: o 1º clique confere o preço e se o item desencanta, o 2º compra. '
+               'Visto verde: o jogo confirma que desencanta. Relógio amarelo: o jogo não disse, confira. '
+               'O que o jogo diz que não desencanta nem aparece. O item chega pelo correio.'),
     ('Desencante', 'Pegue os itens no correio. Aparece o botão Desencantar: um clique por item. '
                    'Ele só desencanta o que o addon comprou.'),
     ('Venda', 'Poste o pó e as essências na aba Vender do Auctionator.'),

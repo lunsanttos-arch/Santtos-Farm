@@ -2,7 +2,7 @@
 ## Title: SanTTos Leilão
 ## Notes: Acha itens baratos no leilão para desencantar, usando os preços do Auctionator.
 ## Author: SanTTos
-## Version: 0.2.0
+## Version: 0.3.0
 ## OptionalDeps: Auctionator
 ## SavedVariables: SanTTosLeilaoDB
 Leilao.lua

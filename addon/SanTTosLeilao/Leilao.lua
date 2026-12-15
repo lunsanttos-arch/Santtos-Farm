@@ -133,6 +133,68 @@ local function infoItem(itemID)
     return nome, qualidade, classe
 end
 
+-- Lê o tooltip do item, como o farm lê "Esfolável" no mob: true = o jogo diz que desencanta,
+-- false = o jogo diz que não desencanta, nil = o tooltip não diz (não dá para confirmar).
+local function semCor(t) return (t:gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', ''):match('^%s*(.-)%s*$')) end
+local function padrao(fmt)
+    if type(fmt) ~= 'string' then return nil end
+    fmt = fmt:gsub('([%(%)%.%-%+%[%]%^%$%?%*])', '%%%1'):gsub('%%%%s', '.+'):gsub('%%%%d', '%%d+')
+    return '^' .. fmt .. '$'
+end
+local tooltipOculto
+local function linhasDoTooltip(item)
+    local linhas = {}
+    if C_TooltipInfo then
+        local ok, dados
+        if type(item) == 'string' and C_TooltipInfo.GetHyperlink then
+            ok, dados = pcall(C_TooltipInfo.GetHyperlink, item)
+        elseif C_TooltipInfo.GetItemByID then
+            ok, dados = pcall(C_TooltipInfo.GetItemByID, item)
+        end
+        if ok and type(dados) == 'table' and type(dados.lines) == 'table' then
+            for _, l in ipairs(dados.lines) do
+                for _, k in ipairs({'leftText', 'rightText'}) do
+                    if type(l[k]) == 'string' then linhas[#linhas + 1] = semCor(l[k]) end
+                end
+            end
+            return linhas
+        end
+    end
+    if GameTooltip and CreateFrame then   -- cliente sem C_TooltipInfo: tooltip escondido
+        tooltipOculto = tooltipOculto or CreateFrame('GameTooltip', 'SanTTosLeilaoTooltip', UIParent, 'GameTooltipTemplate')
+        tooltipOculto:SetOwner(UIParent, 'ANCHOR_NONE')
+        local link = type(item) == 'string' and item or ('item:' .. item)
+        pcall(tooltipOculto.SetHyperlink, tooltipOculto, link)
+        for i = 1, (tooltipOculto.NumLines and tooltipOculto:NumLines() or 0) do
+            local fs = _G['SanTTosLeilaoTooltipTextLeft' .. i]
+            local t = fs and fs.GetText and fs:GetText()
+            if type(t) == 'string' then linhas[#linhas + 1] = semCor(t) end
+        end
+        tooltipOculto:Hide()
+    end
+    return linhas
+end
+
+function L.desencantavel(item)
+    if not item then return nil end
+    local nao = {ITEM_DISENCHANT_NOT_DISENCHANTABLE, 'Cannot be disenchanted', 'Não pode ser desencantado'}
+    local sim = {ITEM_DISENCHANT_ANY_SKILL, 'Disenchantable', 'Desencantável'}
+    local requer = {padrao(ITEM_DISENCHANT_MIN_SKILL), '^Disenchanting requires', '^Desencantar requer', '^Desencantamento requer'}
+    for _, linha in ipairs(linhasDoTooltip(item)) do
+        local minuscula = linha:lower()
+        for _, t in ipairs(nao) do if type(t) == 'string' and minuscula == t:lower() then return false end end
+        for _, t in ipairs(sim) do if type(t) == 'string' and minuscula == t:lower() then return true end end
+        for _, pat in ipairs(requer) do if pat and linha:find(pat) then return true end end
+    end
+    return nil
+end
+
+local SINAL = {[true] = '|TInterface\\RaidFrame\\ReadyCheck-Ready:14|t',
+               [false] = '|TInterface\\RaidFrame\\ReadyCheck-NotReady:14|t',
+               desconhecido = '|TInterface\\RaidFrame\\ReadyCheck-Waiting:14|t'}
+local function sinal(de) if de == nil then return SINAL.desconhecido end return SINAL[de] end
+L.sinal = sinal
+
 local function spellName(id)
     if C_Spell and C_Spell.GetSpellName then return C_Spell.GetSpellName(id) end
     if GetSpellInfo then return (GetSpellInfo(id)) end
@@ -226,14 +288,14 @@ local function desenhar()
     for i = 1, LINHAS do
         local o = ofertas[i]
         if o then
-            linhas[i]:SetText(corQualidade(o.qualidade) .. (o.nome or ('item ' .. o.chave.itemID)) .. '|r  '
+            linhas[i]:SetText(sinal(o.de) .. ' ' .. corQualidade(o.qualidade) .. (o.nome or ('item ' .. o.chave.itemID)) .. '|r  '
                 .. L.dinheiro(o.preco) .. '  |cff34d399+' .. L.dinheiro(o.lucro) .. '|r')
         else
             linhas[i]:SetText('')
         end
     end
     if compra and compra.leilao then
-        botaoComprar:SetText('Comprar por ' .. L.dinheiro(compra.leilao.buyoutAmount))
+        botaoComprar:SetText(sinal(compra.de) .. ' Comprar por ' .. L.dinheiro(compra.leilao.buyoutAmount))
     elseif compra then
         botaoComprar:SetText('Conferindo…')
     else
@@ -250,12 +312,14 @@ local function analisar()
         local chave = r.itemKey
         if chave and r.minPrice and r.minPrice > 0 then
             local nome, qualidade, classe = infoItem(chave.itemID)
+            local de = L.desencantavel(chave.itemID)
+            if de == false then classe = nil end   -- o jogo diz que não desencanta: fica de fora
             local podeDesencantar = function(precisa) return not pericia or pericia == 0 or (precisa or 1) <= pericia end
             if cfg.modo == 'essencia' then
                 local essencia, precisa = L.essencia(classe, qualidade, chave.itemLevel)
                 local referencia = essencia and L.preco(essencia)
                 if referencia and r.minPrice < referencia and podeDesencantar(precisa) then
-                    lista[#lista + 1] = {chave = chave, nome = nome, qualidade = qualidade, preco = r.minPrice,
+                    lista[#lista + 1] = {chave = chave, nome = nome, qualidade = qualidade, preco = r.minPrice, de = de,
                                          teto = referencia - 1, lucro = referencia - r.minPrice}
                 end
             end
@@ -264,7 +328,7 @@ local function analisar()
             if valor and podeDesencantar(precisa) then
                 local teto = L.teto(valor, cfg)
                 if r.minPrice <= teto then
-                    lista[#lista + 1] = {chave = chave, nome = nome, qualidade = qualidade, preco = r.minPrice,
+                    lista[#lista + 1] = {chave = chave, nome = nome, qualidade = qualidade, preco = r.minPrice, de = de,
                                          teto = teto, lucro = floor(valor * (1 - CORTE_LEILAO)) - r.minPrice}
                 end
             end
@@ -345,8 +409,7 @@ function L.comprar()
         avisar('Comprado por ' .. L.dinheiro(preco) .. '. Gasto nesta sessão: ' .. L.dinheiro(gasto) .. '. O item vai para o correio.')
         table.remove(compra.fila, 1)
         if compra.fila[1] then
-            compra.leilao = compra.fila[1]
-            desenhar()
+            L.prepararLeilao(compra.fila[1])
         else
             proximaOferta()
         end
@@ -361,24 +424,40 @@ function L.comprar()
     desenhar()
 end
 
+-- Deixa o leilão pronto para o clique de compra e mostra o sinal de desencanto.
+function L.prepararLeilao(leilao)
+    compra.leilao, compra.de = leilao, leilao.de
+    local nome = compra.oferta.nome or 'Item'
+    if leilao.de then
+        avisar(sinal(true) .. ' ' .. nome .. ' desencanta (confirmado no tooltip). ' .. #compra.fila .. ' à venda.')
+    else
+        avisar(sinal(nil) .. ' ' .. nome .. ': o jogo não mostrou se desencanta. Confira antes de comprar.')
+    end
+    desenhar()
+end
+
 function L.resultadosDoItem(chave)
     if not compra or compra.leilao or not mesmaChave(chave, compra.oferta.chave) then return end
-    local fila = {}
+    local fila, recusados = {}, 0
     for i = 1, C_AuctionHouse.GetNumItemSearchResults(chave) or 0 do
         local r = C_AuctionHouse.GetItemSearchResultInfo(chave, i)
         if r and r.buyoutAmount and r.buyoutAmount <= compra.oferta.teto and (r.quantity or 1) == 1
                 and not r.containsOwnerItem then
-            fila[#fila + 1] = r
+            r.de = L.desencantavel(r.itemLink)
+            if r.de == nil then r.de = compra.oferta.de end
+            if r.de == false then recusados = recusados + 1 else fila[#fila + 1] = r end
         end
     end
     table.sort(fila, function(a, b) return a.buyoutAmount < b.buyoutAmount end)
     if fila[1] then
-        compra.fila, compra.leilao = fila, fila[1]
-        avisar((compra.oferta.nome or 'Item') .. ': ' .. #fila .. ' à venda abaixo de ' .. L.dinheiro(compra.oferta.teto) .. '.')
-        desenhar()
+        compra.fila = fila
+        L.prepararLeilao(fila[1])
     else
         proximaOferta()
-        if ofertas[1] then avisar('Esse já foi vendido. Clique em Comprar para o próximo.') end
+        if ofertas[1] then
+            avisar(recusados > 0 and 'Esse não desencanta. Pulei. Clique em Comprar para o próximo.'
+                   or 'Esse já foi vendido. Clique em Comprar para o próximo.')
+        end
     end
 end
 
