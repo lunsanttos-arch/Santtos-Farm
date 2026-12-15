@@ -133,13 +133,37 @@ local function temAuctionator()
 end
 
 local function infoItem(itemID)
-    local nome, qualidade, classe, _
+    local nome, qualidade, classe, subclasse, encaixe, _
     local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
     if getInfo then nome, _, qualidade = getInfo(itemID) end
     local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
-    if instant then classe = select(6, instant(itemID)) end
+    if instant then
+        local r = {instant(itemID)}
+        encaixe, classe, subclasse = r[4], r[6], r[7]
+    end
     if not qualidade and C_Item and C_Item.GetItemQualityByID then qualidade = C_Item.GetItemQualityByID(itemID) end
-    return nome, qualidade, classe
+    return nome, qualidade, classe, subclasse, encaixe
+end
+L.infoItem = infoItem
+
+-- O que desencanta (só esses tipos são comprados).
+-- Armas: machado, maça, espada (1 e 2 mãos), arco, arma de fogo, besta, arma de haste, cajado,
+-- arma de punho e adaga. Varinha, vara de pescar, arremesso e "diversos" ficam de fora.
+local ARMAS_DE = {[0] = true, [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [7] = true,
+                  [8] = true, [10] = true, [13] = true, [15] = true, [18] = true}
+-- Roupas: tecido, couro, malha, placa e escudo. Em "diversos", só anel, colar, capa e item de mão
+-- secundária (camisa, tabardo e berloque ficam de fora).
+local ROUPAS_DE = {[1] = true, [2] = true, [3] = true, [4] = true, [6] = true}
+local DIVERSOS_DE = {INVTYPE_FINGER = true, INVTYPE_NECK = true, INVTYPE_CLOAK = true, INVTYPE_HOLDABLE = true}
+local NUNCA = {INVTYPE_BODY = true, INVTYPE_TABARD = true, INVTYPE_TRINKET = true}
+function L.tipoDesencanta(classe, subclasse, encaixe)
+    if NUNCA[encaixe or ''] then return false end
+    if classe == 2 then return ARMAS_DE[subclasse] == true end
+    if classe == 4 then
+        if ROUPAS_DE[subclasse] then return true end
+        return subclasse == 0 and DIVERSOS_DE[encaixe or ''] == true
+    end
+    return false
 end
 
 local function spellName(id)
@@ -189,14 +213,16 @@ local erro = nil             -- 'sem_auctionator', 'sem_preco', 'limite', 'sem_o
 local correio = {fim = false, cheio = false}
 local softLigado = false
 
--- Desencanta? true = arma/armadura verde, azul ou roxa que não falhou antes; false = o jogo
--- já recusou (aprendido) ou o tooltip diz que não; nil = não é arma nem armadura.
-function L.desencantavel(itemID, classe, qualidade, link)
-    if not itemID then return nil end
+-- Desencanta? true = verde, azul ou roxo de um tipo que desencanta e que nunca falhou;
+-- false = tipo que não desencanta (varinha, vara de pescar, camisa...), o jogo já recusou esse
+-- item (aprendido) ou o tooltip diz que não.
+function L.desencantavel(itemID, classe, qualidade, link, subclasse, encaixe)
+    if not itemID then return false end
     if db.naoDesencanta[itemID] then return false end
+    if not (qualidade and qualidade >= 2 and qualidade <= 4) then return false end
+    if not L.tipoDesencanta(classe, subclasse, encaixe) then return false end
     if tooltipRecusa(link or itemID) then return false end
-    if (classe == 2 or classe == 4) and qualidade and qualidade >= 2 and qualidade <= 4 then return true end
-    return nil
+    return true
 end
 
 local SINAL = {[true] = '|TInterface\\RaidFrame\\ReadyCheck-Ready:14|t',
@@ -321,8 +347,8 @@ local function analisar()
     for _, r in ipairs(resultados) do
         local chave = r.itemKey
         if chave and r.minPrice and r.minPrice > 0 then
-            local nome, qualidade, classe = infoItem(chave.itemID)
-            local de = L.desencantavel(chave.itemID, classe, qualidade)
+            local nome, qualidade, classe, subclasse, encaixe = infoItem(chave.itemID)
+            local de = L.desencantavel(chave.itemID, classe, qualidade, nil, subclasse, encaixe)
             local podeDesencantar = function(precisa) return not pericia or pericia == 0 or (precisa or 1) <= pericia end
             if de then
                 local referencia, teto, precisa
@@ -796,7 +822,8 @@ L.eventos = eventos
 for _, nome in ipairs({'ADDON_LOADED', 'PLAYER_LOGIN', 'PLAYER_ENTERING_WORLD', 'AUCTION_HOUSE_SHOW', 'AUCTION_HOUSE_CLOSED',
                        'AUCTION_HOUSE_BROWSE_RESULTS_UPDATED', 'AUCTION_HOUSE_BROWSE_RESULTS_ADDED',
                        'ITEM_SEARCH_RESULTS_UPDATED', 'BAG_UPDATE_DELAYED', 'PLAYER_REGEN_ENABLED',
-                       'UNIT_SPELLCAST_SUCCEEDED', 'UI_ERROR_MESSAGE', 'MAIL_SHOW', 'MAIL_CLOSED'}) do
+                       'UNIT_SPELLCAST_SUCCEEDED', 'UNIT_SPELLCAST_FAILED', 'UI_ERROR_MESSAGE', 'MAIL_SHOW',
+                       'MAIL_CLOSED'}) do
     pcall(eventos.RegisterEvent, eventos, nome)
 end
 
@@ -809,6 +836,16 @@ local function carregar()
     for k, v in pairs(PADRAO) do cfg[k] = db.cfg[k] or v end
 end
 carregar()
+
+local falhas = {}
+function L.recusar(itemID)
+    db.naoDesencanta[itemID] = true
+    db.paraDesencantar[itemID] = nil
+    falhas[itemID] = nil
+    print('SanTTos Leilão: esse item não desencanta. Não compro mais ele.')
+    if alvoDE == itemID then alvoDE = nil end
+    L.sincronizarMacro()
+end
 
 local function recusaDesencanto(mensagem)
     if type(mensagem) ~= 'string' then return false end
@@ -836,16 +873,16 @@ eventos:SetScript('OnEvent', function(_, evento, a, b, c)
             db.paraDesencantar[alvoDE] = n > 0 and n or nil
             alvoDE = nil
         end
+    elseif evento == 'UNIT_SPELLCAST_FAILED' then
+        -- Desencanto falhou duas vezes no mesmo item (parado, fora de combate): não desencanta.
+        if a == 'player' and c == DESENCANTAR and alvoDE then
+            falhas[alvoDE] = (falhas[alvoDE] or 0) + 1
+            if falhas[alvoDE] >= 2 then L.recusar(alvoDE) end
+        end
     elseif evento == 'UI_ERROR_MESSAGE' then
         -- O jogo recusou o desencanto: esse item nunca mais é comprado.
         local mensagem = type(b) == 'string' and b or a
-        if alvoDE and recusaDesencanto(mensagem) then
-            db.naoDesencanta[alvoDE] = true
-            db.paraDesencantar[alvoDE] = nil
-            print('SanTTos Leilão: esse item não desencanta. Não compro mais ele.')
-            alvoDE = nil
-            L.sincronizarMacro()
-        end
+        if alvoDE and recusaDesencanto(mensagem) then L.recusar(alvoDE) end
     elseif evento == 'AUCTION_HOUSE_SHOW' then
         L.ahAberto = true
         janela:ClearAllPoints()

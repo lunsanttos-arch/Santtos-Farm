@@ -1,4 +1,4 @@
-SanTTos Farm 0.11.0 - LEILAO AUTOMATICO (novo)
+SanTTos Farm 0.11.1 - LEILAO AUTOMATICO (novo)
 
 Compra no leilao, vai ao correio, pega os itens e desencanta. Repete ate o F8.
 Antes de comecar ele pergunta: Magic Essence (compra armas) ou Strange Dust
@@ -14,7 +14,11 @@ Preparar (uma vez):
    ande ate a caixa de correio, pare de frente para ela e clique em
    Cheguei no correio.
 Rodar: aba Leilao > Comecar > escolha Magic Essence ou Strange Dust.
-Se o jogo recusar um desencanto, aquele item nunca mais e comprado.
+So compra o que desencanta: armas (machado, maca, espada, arco, arma de
+fogo, besta, haste, cajado, punho, adaga) e roupas (tecido, couro, malha,
+placa, escudo, anel, colar, capa, mao secundaria). Varinha, vara de pescar,
+arremesso, camisa, tabardo e berloque ficam de fora. Se o jogo recusar um
+desencanto (ou falhar 2 vezes no mesmo item), aquele item nunca mais e comprado.
 Ajustes no chat: /leilao gasto 100 (limite em ouro por sessao, 0 = sem limite)
 
 

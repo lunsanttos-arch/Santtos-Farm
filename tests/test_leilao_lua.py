@@ -33,12 +33,15 @@ function GetMoney() return 1000000 end
 C_Spell = {GetSpellName = function(id) return ({[13262] = 'Desencantar', [7411] = 'Encantamento'})[id] end}
 function GetProfessions() return 1 end
 function GetProfessionInfo() return 'Encantamento', nil, 150, 300, nil, nil, 333 end
--- itemID -> {nome, qualidade, classe}
-itens = {[100] = {'Botas Verdes', 2, 4}, [200] = {'Espada Verde', 2, 2}, [300] = {'Capa Azul', 3, 4},
-         [400] = {'Peixe', 1, 0}, [500] = {'Elmo Alto', 2, 4},
-         [600] = {'Luvas Baixas', 2, 4}, [700] = {'Adaga Baixa', 2, 2}, [800] = {'Machado Baixo', 2, 2}}
+-- itemID -> {nome, qualidade, classe, subclasse, encaixe}
+itens = {[100] = {'Botas Verdes', 2, 4, 2, 'INVTYPE_FEET'}, [200] = {'Espada Verde', 2, 2, 7, 'INVTYPE_WEAPON'},
+         [300] = {'Capa Azul', 3, 4, 1, 'INVTYPE_CLOAK'}, [400] = {'Peixe', 1, 0, 0, ''},
+         [500] = {'Elmo Alto', 2, 4, 4, 'INVTYPE_HEAD'}, [600] = {'Luvas Baixas', 2, 4, 2, 'INVTYPE_HAND'},
+         [700] = {'Adaga Baixa', 2, 2, 15, 'INVTYPE_WEAPON'}, [800] = {'Machado Baixo', 2, 2, 0, 'INVTYPE_WEAPON'},
+         [900] = {'Varinha Verde', 2, 2, 19, 'INVTYPE_RANGEDRIGHT'}, [901] = {'Camisa Verde', 2, 4, 0, 'INVTYPE_BODY'},
+         [902] = {'Anel Verde', 2, 4, 0, 'INVTYPE_FINGER'}, [903] = {'Vara de Pescar', 2, 2, 20, 'INVTYPE_2HWEAPON'}}
 C_Item = {GetItemInfo = function(id) local i = itens[id]; if i then return i[1], nil, i[2] end end,
-          GetItemInfoInstant = function(id) local i = itens[id]; return id, nil, nil, nil, nil, i and i[3] end}
+          GetItemInfoInstant = function(id) local i = itens[id] or {}; return id, nil, nil, i[5], nil, i[3], i[4] end}
 precos = {[11176] = 10000, [11175] = 30000, [11178] = 50000, [11177] = 40000, [16204] = 20000, [16203] = 60000,
           [14344] = 90000, [10938] = 3000, [10939] = 8000, [10940] = 1000}
 Auctionator = {API = {v1 = {GetAuctionPriceByItemID = function(caller, id) assert(caller); return precos[id] end}}}
@@ -174,6 +177,41 @@ class LeilaoTests(unittest.TestCase):
             evento('AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
             assert(L.linhas[1].text:find('Luvas Baixas'), L.linhas[1].text)
             assert(L.linhas[2].text == '')
+        ''')
+
+    def test_wands_fishing_poles_and_shirts_are_never_bought(self):
+        self.lua.run('''
+            assert(L.tipoDesencanta(2, 15, 'INVTYPE_WEAPON') and L.tipoDesencanta(2, 2, 'INVTYPE_RANGED'))
+            assert(not L.tipoDesencanta(2, 19, 'INVTYPE_RANGEDRIGHT'))       -- varinha
+            assert(not L.tipoDesencanta(2, 20, 'INVTYPE_2HWEAPON'))          -- vara de pescar
+            assert(not L.tipoDesencanta(2, 14, 'INVTYPE_WEAPON'))            -- diversos
+            assert(L.tipoDesencanta(4, 0, 'INVTYPE_FINGER') and L.tipoDesencanta(4, 6, 'INVTYPE_SHIELD'))
+            assert(not L.tipoDesencanta(4, 0, 'INVTYPE_BODY') and not L.tipoDesencanta(4, 0, 'INVTYPE_TABARD'))
+            assert(not L.tipoDesencanta(4, 0, 'INVTYPE_TRINKET') and not L.tipoDesencanta(0, 0, ''))
+            evento('AUCTION_HOUSE_SHOW'); L.procurar()
+            browse = {{itemKey = {itemID = 900, itemLevel = 12}, minPrice = 1},
+                      {itemKey = {itemID = 903, itemLevel = 12}, minPrice = 1},
+                      {itemKey = {itemID = 700, itemLevel = 12}, minPrice = 2000}}
+            evento('AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
+            assert(L.linhas[1].text:find('Adaga Baixa') and L.linhas[2].text == '', L.linhas[1].text)
+            SanTTosLeilao_Modo('po'); L.procurar()
+            browse = {{itemKey = {itemID = 901, itemLevel = 12}, minPrice = 1},
+                      {itemKey = {itemID = 902, itemLevel = 12}, minPrice = 1000}}
+            evento('AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
+            assert(L.linhas[1].text:find('Anel Verde') and L.linhas[2].text == '', L.linhas[1].text)
+        ''')
+
+    def test_two_failed_casts_on_the_same_item_mark_it_as_not_disenchantable(self):
+        self.lua.run('''
+            SanTTosLeilaoDB.paraDesencantar[800] = 1
+            bolsa = {[1] = 800}
+            evento('PLAYER_LOGIN'); relogio = relogio + 10
+            SlashCmdList.SANTTOSLEILAO('leiloeiro')
+            evento('UNIT_SPELLCAST_FAILED', 'player', 'x', 13262)
+            assert(not SanTTosLeilaoDB.naoDesencanta[800])
+            evento('UNIT_SPELLCAST_FAILED', 'player', 'x', 13262)
+            assert(SanTTosLeilaoDB.naoDesencanta[800] and SanTTosLeilaoDB.paraDesencantar[800] == nil)
+            assert(corpo('STFLeilao'):find('SanTTosLeilao_Passo'))       -- não fica tentando de novo
         ''')
 
     def test_game_refusal_is_learned_and_never_bought_again(self):

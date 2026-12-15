@@ -2,7 +2,7 @@
 ## Title: SanTTos Leilão
 ## Notes: Compra no leilão para desencantar (preços do Auctionator), pega no correio e desencanta.
 ## Author: SanTTos
-## Version: 0.4.0
+## Version: 0.5.0
 ## OptionalDeps: Auctionator, SanTTosFarmTelemetry
 ## SavedVariables: SanTTosLeilaoDB
 Leilao.lua
