@@ -1,0 +1,45 @@
+SANTTOS FARM - COMO INSTALAR EM OUTRO PC (Windows 10/11, 64 bits)
+
+O QUE VOCE PRECISA
+- Internet na primeira vez (o instalador baixa o Python oficial sozinho).
+- WoW Forever instalado no PC novo.
+- O arquivo SanTTos-Farm (o .zip).
+
+1. COPIAR
+   Copie o .zip para o PC novo e extraia em Documentos.
+   Deve ficar assim: Documentos\Santtos Farm\ (com o "SanTTos Farm.exe" dentro).
+   Nao rode de dentro do .zip: extraia primeiro.
+
+2. ABRIR (instala sozinho na primeira vez)
+   De dois cliques em "SanTTos Farm.exe" (ou INICIAR.bat).
+   Na primeira vez abre uma janela preta: ela baixa o Python e instala o que
+   falta. Leva uns minutos. Se o Windows perguntar, clique em "Mais
+   informacoes" > "Executar assim mesmo".
+   Se der erro, mande o arquivo instalacao.log (fica na pasta do app).
+   No fim ele oferece um atalho na area de trabalho: aceite.
+
+3. ADDONS DO WOW
+   No app, aba Addon > escolha o Wow.exe do PC novo > Instalar.
+   Isso instala o "SanTTos Farm Telemetry" e o "SanTTos Leilao".
+   Instale tambem o Auctionator (CurseForge, versao do Forever).
+   Abra o WoW, na tela de personagens clique em AddOns e ligue os tres.
+   Ja dentro do jogo, digite /reload.
+
+4. TECLAS NO WOW (Opcoes > Atalhos), se o PC novo ainda nao tiver:
+   Andar para frente, Virar a esquerda, Virar a direita e
+   "Interagir com alvo" precisam ter uma tecla.
+   Ligue o saque automatico (Opcoes > Controles).
+
+5. PREPARAR
+   O app ja vem com seu perfil, sua rota de couro e o caminho do leilao.
+   Se o monitor ou a resolucao do PC novo forem diferentes, abra a aba
+   Preparar e refaca a calibragem da tela.
+
+6. LEILAO (so se for usar)
+   No jogo, selecione o leiloeiro e digite /leilao leiloeiro.
+   O caminho leiloeiro -> correio de Orgrimmar ja vem gravado. Se for usar
+   outra cidade, grave de novo na aba Leilao.
+   Rodar: aba Leilao > Comecar > Magic Essence (armas) ou Strange Dust (roupas).
+
+PARAR QUALQUER FARM: F8.
+Mais detalhes de cada farm: COMECE-AQUI.txt.
