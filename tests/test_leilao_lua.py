@@ -1,4 +1,5 @@
-"""Addon SanTTos Leilão: roda o Lua real com o leilão e o Auctionator de mentira."""
+"""Addon SanTTos Leilão: roda o Lua real com leilão, correio, macros e Auctionator de mentira."""
+import ctypes
 from pathlib import Path
 import unittest
 
@@ -15,6 +16,7 @@ local function objeto()
         if k == 'SetText' then return function(self, v) self.text = v end end
         if k == 'Show' then return function(self) self.shown = true end end
         if k == 'Hide' then return function(self) self.shown = false end end
+        if k == 'SetColorTexture' then return function(self, r, g, b) self.cor = {r, g, b} end end
         if k == 'CreateTexture' or k == 'CreateFontString' then return function() return objeto() end end
         return function() end
     end})
@@ -22,8 +24,11 @@ end
 frames = {}
 function CreateFrame() local f = objeto(); table.insert(frames, f); return f end
 UIParent = objeto(); SlashCmdList = {}; NUM_BAG_SLOTS = 4
-function print() end
-function InCombatLockdown() return false end
+function print(...) ultimoPrint = table.concat({...}, ' ') end
+relogio = 100
+function GetTime() return relogio end
+combate = false
+function InCombatLockdown() return combate end
 function GetMoney() return 1000000 end
 C_Spell = {GetSpellName = function(id) return ({[13262] = 'Desencantar', [7411] = 'Encantamento'})[id] end}
 function GetProfessions() return 1 end
@@ -31,15 +36,15 @@ function GetProfessionInfo() return 'Encantamento', nil, 150, 300, nil, nil, 333
 -- itemID -> {nome, qualidade, classe}
 itens = {[100] = {'Botas Verdes', 2, 4}, [200] = {'Espada Verde', 2, 2}, [300] = {'Capa Azul', 3, 4},
          [400] = {'Peixe', 1, 0}, [500] = {'Elmo Alto', 2, 4},
-         [600] = {'Luvas Baixas', 2, 4}, [700] = {'Adaga Baixa', 2, 2}}
+         [600] = {'Luvas Baixas', 2, 4}, [700] = {'Adaga Baixa', 2, 2}, [800] = {'Machado Baixo', 2, 2}}
 C_Item = {GetItemInfo = function(id) local i = itens[id]; if i then return i[1], nil, i[2] end end,
           GetItemInfoInstant = function(id) local i = itens[id]; return id, nil, nil, nil, nil, i and i[3] end}
 precos = {[11176] = 10000, [11175] = 30000, [11178] = 50000, [11177] = 40000, [16204] = 20000, [16203] = 60000,
-          [14344] = 90000, [10938] = 3000, [10939] = 8000}
+          [14344] = 90000, [10938] = 3000, [10939] = 8000, [10940] = 1000}
 Auctionator = {API = {v1 = {GetAuctionPriceByItemID = function(caller, id) assert(caller); return precos[id] end}}}
 Enum = {AuctionHouseFilter = {UncommonQuality = 3, RareQuality = 4, EpicQuality = 5},
         ItemClass = {Armor = 4, Weapon = 2}, AuctionHouseSortOrder = {Price = 0}}
-browse = {}; busca = {}; lances = {}
+browse = {}; busca = {}; lances = {}; ahFechado = 0
 C_AuctionHouse = {
     SendBrowseQuery = function(q) ultimaBusca = q end,
     GetBrowseResults = function() return browse end,
@@ -49,19 +54,43 @@ C_AuctionHouse = {
     GetNumItemSearchResults = function() return #busca end,
     GetItemSearchResultInfo = function(k, i) return busca[i] end,
     PlaceBid = function(id, valor) table.insert(lances, {id, valor}) end,
+    CloseAuctionHouse = function() ahFechado = ahFechado + 1 end,
 }
-ITEM_DISENCHANT_NOT_DISENCHANTABLE = 'Cannot be disenchanted'
-ITEM_DISENCHANT_ANY_SKILL = 'Disenchantable'
-ITEM_DISENCHANT_MIN_SKILL = 'Disenchanting requires %s (%d)'
--- tooltip por itemID ou por link: lista de textos
 dicas = {}
 local function linhas(t) local r = {}; for _, x in ipairs(t or {}) do r[#r + 1] = {leftText = x} end; return {lines = r} end
 C_TooltipInfo = {GetItemByID = function(id) return linhas(dicas[id]) end,
                  GetHyperlink = function(link) return linhas(dicas[link]) end}
-bolsa = {}
+bolsa = {}; livresNaBolsa = 10
 C_Container = {GetContainerNumSlots = function(b) return b == 0 and 16 or 0 end,
-               GetContainerItemID = function(b, s) return bolsa[s] end}
+               GetContainerItemID = function(b, s) if b == 0 then return bolsa[s] end end,
+               GetContainerNumFreeSlots = function(b) return b == 0 and livresNaBolsa or 0, 0 end}
+-- macros e atalhos
+macros, atalhos = {}, {F7 = 'ALGO_DO_JOGADOR'}
+function GetMacroIndexByName(n) for i, m in ipairs(macros) do if m.nome == n then return i end end return 0 end
+function CreateMacro(n, icone, corpo) table.insert(macros, {nome = n, corpo = corpo}); return #macros end
+function EditMacro(i, n, icone, corpo) macros[i].corpo = corpo end
+function GetMacroBody(i) return macros[i] and macros[i].corpo end
+function GetBindingKey(acao) for k, a in pairs(atalhos) do if a == acao then return k end end end
+function GetBindingAction(k) return atalhos[k] or '' end
+function SetBindingMacro(k, n) atalhos[k] = 'MACRO ' .. n end
+function SaveBindings() end
+function GetCurrentBindingSet() return 1 end
+function corpo(n) local i = GetMacroIndexByName(n); return i > 0 and macros[i].corpo or nil end
+alvo = 'Leiloeiro Bom'
+function UnitName() return alvo end
+function UnitCanAttack() return false end
+cvars = {}
+C_CVar = {SetCVar = function(k, v) cvars[k] = v end}
+-- correio: lista de cartas {cod, itens = {itemID...}}
+cartas = {}; correioFechado = 0
+function GetInboxNumItems() return #cartas end
+function GetInboxHeaderInfo(i) local c = cartas[i]; return nil, nil, 'Casa de Leilões', 'Leilão ganho', 0, c.cod or 0, 30, #c.itens > 0 end
+function GetInboxItem(i, a) local id = cartas[i].itens[a]; if id then return 'item', id end end
+function TakeInboxItem(i, a) local id = table.remove(cartas[i].itens, a); table.insert(bolsa, id) end
+function CloseMail() correioFechado = correioFechado + 1 end
 function evento(nome, ...) frames[#frames].scripts.OnEvent(frames[#frames], nome, ...) end
+function bits(nome) return L.BITS[nome] end
+function tem(nome) local v = L.valoresDaLinha(); return math.floor(v[4] / bits(nome)) % 2 == 1 end
 '''
 
 
@@ -75,176 +104,216 @@ class LeilaoTests(unittest.TestCase):
     def tearDown(self):
         self.lua.close()
 
-    def test_manifest_matches_forever_and_loads_its_lua(self):
+    def global_text(self, name):
+        self.lua.lib.lua_getglobal.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        self.lua.lib.lua_getglobal(self.lua.state, name.encode())
+        return self.lua.lib.lua_tolstring(self.lua.state, -1, None).decode()
+
+    def test_manifest_matches_forever_and_loads_after_the_farm_addon(self):
         toc = (ADDON/'SanTTosLeilao.toc').read_text(encoding='utf-8').splitlines()
         self.assertIn('## Interface: 16001', toc)
         self.assertIn('## SavedVariables: SanTTosLeilaoDB', toc)
+        self.assertIn('## OptionalDeps: Auctionator, SanTTosFarmTelemetry', toc)
         for line in toc:
             if line.strip() and not line.startswith('#'):
                 self.assertTrue((ADDON/line.strip()).is_file())
 
-    def test_disenchant_value_uses_auctionator_prices(self):
+    def test_disenchant_value_and_ceiling(self):
         self.lua.run('''
             local function p(id) return precos[id] end
-            -- verde armadura nível 48: 75% de 1,5 Dream Dust + 20% de 1,5 Greater Nether + 5% Large Radiant
             local v, pericia = L.valor(4, 2, 48, p)
             assert(v == math.floor(.75*1.5*10000 + .20*1.5*30000 + .05*50000), v)
             assert(pericia == 150)
-            -- arma troca as chances de pó e essência
-            local arma = L.valor(2, 2, 48, p)
-            assert(arma == math.floor(.20*1.5*10000 + .75*1.5*30000 + .05*50000), arma)
-            -- azul nível 43: um Small Radiant Shard
+            assert(L.valor(2, 2, 48, p) == math.floor(.20*1.5*10000 + .75*1.5*30000 + .05*50000))
             assert(L.valor(4, 3, 43, p) == 40000)
-            -- sem preço do material principal: não calcula
-            assert(L.valor(4, 2, 12, p) == nil)
-            -- não é arma nem armadura
             assert(L.valor(0, 2, 48, p) == nil)
+            assert(L.teto(100000, {margem = 25, lucro = 2000}) == math.floor(100000*.95*.75))
             assert(L.dinheiro(12345) == '1g 23s 45c'); assert(L.dinheiro(0) == '0c'); assert(L.dinheiro(500) == '5s')
         ''')
 
-    def test_ceiling_takes_auction_cut_margin_and_min_profit(self):
+    def test_essence_is_for_weapons_and_dust_is_for_armor(self):
         self.lua.run('''
-            assert(L.teto(100000, {margem = 25, lucro = 2000}) == math.floor(100000*.95*.75))
-            assert(L.teto(4000, {margem = 0, lucro = 2000}) == math.floor(4000*.95 - 2000))
+            local M = L.MATERIAIS
+            local id, qtd = L.alvo('essencia', 2, 2, 12); assert(id == M.lmagic and qtd == 1)
+            id = L.alvo('essencia', 2, 2, 18); assert(id == M.gmagic)
+            assert(L.alvo('essencia', 2, 2, 22) == nil)     -- acima de 20 já não é Magic Essence
+            assert(L.alvo('essencia', 4, 2, 12) == nil)     -- roupa no modo essência: não
+            id, qtd = L.alvo('po', 4, 2, 22); assert(id == M.strange and qtd == 5)
+            assert(L.alvo('po', 2, 2, 12) == nil)           -- arma no modo pó: não
+            assert(L.alvo('po', 4, 3, 12) == nil)           -- azul não dá pó
         ''')
 
-    def test_search_lists_only_items_worth_disenchanting_best_first(self):
-        self.lua.run('''
-            SlashCmdList.SANTTOSLEILAO('modo valor')
-            evento('AUCTION_HOUSE_SHOW')
-            L.procurar()
-            assert(#ultimaBusca.filters == 3 and #ultimaBusca.itemClassFilters == 2)
-            browse = {
-                {itemKey = {itemID = 100, itemLevel = 48}, minPrice = 5000},     -- vale ~20,5k: compra
-                {itemKey = {itemID = 100, itemLevel = 48}, minPrice = 900000},   -- caro demais
-                {itemKey = {itemID = 300, itemLevel = 43}, minPrice = 10000},    -- vale 40k: compra, lucro maior
-                {itemKey = {itemID = 400, itemLevel = 48}, minPrice = 1},        -- não desencanta
-                {itemKey = {itemID = 500, itemLevel = 58}, minPrice = 100},      -- precisa de 200 de perícia (tem 150)
-            }
-            evento('AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
-            assert(L.linhas[1].text:find('Capa Azul'), L.linhas[1].text)
-            assert(L.linhas[2].text:find('Botas Verdes'), L.linhas[2].text)
-            assert(L.linhas[3].text == '')
-        ''')
-
-    def test_two_clicks_buy_cheapest_safe_auction_and_queue_disenchant(self):
-        self.lua.run('''
-            SlashCmdList.SANTTOSLEILAO('modo valor')
-            evento('AUCTION_HOUSE_SHOW'); L.procurar()
-            browse = {{itemKey = {itemID = 300, itemLevel = 43}, minPrice = 10000}}
-            evento('AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
-            L.comprar()                                   -- 1º clique: confere
-            assert(buscou.itemID == 300 and #lances == 0)
-            busca = {{auctionID = 7, buyoutAmount = 12000, quantity = 1},
-                     {auctionID = 8, buyoutAmount = 99999, quantity = 1},        -- acima do teto
-                     {auctionID = 9, buyoutAmount = 10000, quantity = 1, containsOwnerItem = true}}
-            evento('ITEM_SEARCH_RESULTS_UPDATED', {itemID = 300, itemLevel = 43})
-            assert(L.botaoComprar.text:find('Comprar por 1g 20s'), L.botaoComprar.text)
-            L.comprar()                                   -- 2º clique: compra
-            assert(#lances == 1 and lances[1][1] == 7 and lances[1][2] == 12000)
-            assert(SanTTosLeilaoDB.paraDesencantar[300] == 1)
-            -- só o item comprado vira botão de desencantar
-            bolsa = {[3] = 999, [5] = 300}
-            evento('BAG_UPDATE_DELAYED')
-            assert(L.botaoDE.shown and L.botaoDE.text == 'Desencantar (1)')
-            assert(L.botaoDE.attrs.macrotext == '/cast Desencantar\\n/use 0 5', L.botaoDE.attrs.macrotext)
-            evento('UNIT_SPELLCAST_SUCCEEDED', 'player', 'x', 13262)
-            bolsa = {[3] = 999}
-            evento('BAG_UPDATE_DELAYED')
-            assert(not L.botaoDE.shown and SanTTosLeilaoDB.paraDesencantar[300] == nil)
-        ''')
-
-    def test_spending_limit_blocks_purchase(self):
-        self.lua.run('''
-            SlashCmdList.SANTTOSLEILAO('gasto 1')   -- 1 ouro
-            SlashCmdList.SANTTOSLEILAO('modo valor')
-            evento('AUCTION_HOUSE_SHOW'); L.procurar()
-            browse = {{itemKey = {itemID = 300, itemLevel = 43}, minPrice = 10000}}
-            evento('AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
-            L.comprar()
-            busca = {{auctionID = 7, buyoutAmount = 12000, quantity = 1}}
-            evento('ITEM_SEARCH_RESULTS_UPDATED', {itemID = 300, itemLevel = 43})
-            L.comprar()
-            assert(#lances == 0)
-        ''')
-
-    def test_default_buys_greens_cheaper_than_the_essence_they_give(self):
+    def test_essence_mode_searches_weapons_cheaper_than_the_essence(self):
         self.lua.run('''
             assert(L.cfg.modo == 'essencia')
             evento('AUCTION_HOUSE_SHOW'); L.procurar()
-            assert(#ultimaBusca.filters == 1 and ultimaBusca.filters[1] == 3)   -- só verdes
+            assert(#ultimaBusca.filters == 1 and #ultimaBusca.itemClassFilters == 1)
+            assert(ultimaBusca.itemClassFilters[1].classID == 2)
             browse = {
-                {itemKey = {itemID = 600, itemLevel = 12}, minPrice = 2500},    -- Lesser Magic custa 30s: compra
-                {itemKey = {itemID = 600, itemLevel = 12}, minPrice = 3000},    -- mesmo preço: não compra
-                {itemKey = {itemID = 700, itemLevel = 18}, minPrice = 7000},    -- Greater Magic custa 80s: compra
-                {itemKey = {itemID = 700, itemLevel = 18}, minPrice = 9000},    -- mais caro que a Greater
-                {itemKey = {itemID = 300, itemLevel = 43}, minPrice = 1},       -- azul fica de fora
+                {itemKey = {itemID = 700, itemLevel = 12}, minPrice = 2500},    -- Lesser Magic custa 30s: compra
+                {itemKey = {itemID = 800, itemLevel = 18}, minPrice = 7000},    -- Greater Magic custa 80s: compra
+                {itemKey = {itemID = 800, itemLevel = 18}, minPrice = 9000},    -- mais caro que a Greater
+                {itemKey = {itemID = 600, itemLevel = 12}, minPrice = 1},       -- roupa fica de fora
             }
             evento('AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
-            assert(L.linhas[1].text:find('Adaga Baixa'), L.linhas[1].text)
-            assert(L.linhas[2].text:find('Luvas Baixas'), L.linhas[2].text)
-            assert(L.linhas[3].text == '')
-            L.comprar()
-            busca = {{auctionID = 1, buyoutAmount = 7000, quantity = 1}, {auctionID = 2, buyoutAmount = 8000, quantity = 1}}
-            evento('ITEM_SEARCH_RESULTS_UPDATED', {itemID = 700, itemLevel = 18})
-            L.comprar()
-            assert(#lances == 1 and lances[1][1] == 1)
-            assert(L.botaoComprar.text == 'Comprar', L.botaoComprar.text)   -- o de 80s não entra
-        ''')
-
-    def test_essence_mode_waits_for_essence_prices(self):
-        self.lua.run('''
-            precos[10938] = nil; precos[10939] = nil; ultimaBusca = nil
-            evento('AUCTION_HOUSE_SHOW'); L.procurar()
-            assert(ultimaBusca == nil)
-        ''')
-
-    def test_reads_disenchant_line_from_item_tooltip(self):
-        self.lua.run('''
-            dicas[1] = {'Botas', 'Disenchanting requires Enchanting (25)'}
-            dicas[2] = {'Anel', '|cffff2020Cannot be disenchanted|r'}
-            dicas[3] = {'Capa', 'Disenchantable'}
-            dicas[4] = {'Elmo', 'Durability 40 / 40'}
-            assert(L.desencantavel(1) == true and L.desencantavel(2) == false)
-            assert(L.desencantavel(3) == true and L.desencantavel(4) == nil and L.desencantavel(nil) == nil)
-        ''')
-
-    def test_list_shows_signal_and_drops_items_the_game_says_wont_disenchant(self):
-        self.lua.run('''
-            dicas[600] = {'Luvas Baixas', 'Disenchanting requires Enchanting (1)'}
-            dicas[700] = {'Adaga Baixa', 'Cannot be disenchanted'}
-            evento('AUCTION_HOUSE_SHOW'); L.procurar()
-            browse = {{itemKey = {itemID = 600, itemLevel = 12}, minPrice = 2500},
-                      {itemKey = {itemID = 700, itemLevel = 18}, minPrice = 100},
-                      {itemKey = {itemID = 100, itemLevel = 12}, minPrice = 2800}}   -- tooltip não diz nada
-            evento('AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
-            assert(L.linhas[1].text:find('Luvas Baixas') and L.linhas[1].text:find('ReadyCheck%-Ready'), L.linhas[1].text)
-            assert(L.linhas[2].text:find('Botas Verdes') and L.linhas[2].text:find('ReadyCheck%-Waiting'), L.linhas[2].text)
+            assert(L.linhas[1].text:find('Machado Baixo') and L.linhas[1].text:find('ReadyCheck%-Ready'), L.linhas[1].text)
+            assert(L.linhas[2].text:find('Adaga Baixa'), L.linhas[2].text)
             assert(L.linhas[3].text == '')
         ''')
 
-    def test_confirm_step_skips_an_auction_that_wont_disenchant(self):
+    def test_dust_mode_searches_armor_cheaper_than_the_dust_it_gives(self):
         self.lua.run('''
+            SanTTosLeilao_Modo('po')
             evento('AUCTION_HOUSE_SHOW'); L.procurar()
-            browse = {{itemKey = {itemID = 600, itemLevel = 12}, minPrice = 2000}}
+            assert(ultimaBusca.itemClassFilters[1].classID == 4)
+            browse = {
+                {itemKey = {itemID = 600, itemLevel = 12}, minPrice = 1400},    -- 1,5 Strange Dust = 15s: compra
+                {itemKey = {itemID = 600, itemLevel = 12}, minPrice = 1600},    -- passou de 15s
+                {itemKey = {itemID = 700, itemLevel = 12}, minPrice = 1},       -- arma fica de fora
+            }
             evento('AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
-            L.comprar()
-            dicas['link-ruim'] = {'Luvas Baixas', 'Cannot be disenchanted'}
-            dicas['link-bom'] = {'Luvas Baixas', 'Disenchanting requires Enchanting (1)'}
-            busca = {{auctionID = 1, buyoutAmount = 2000, quantity = 1, itemLink = 'link-ruim'},
-                     {auctionID = 2, buyoutAmount = 2500, quantity = 1, itemLink = 'link-bom'}}
-            evento('ITEM_SEARCH_RESULTS_UPDATED', {itemID = 600, itemLevel = 12})
-            assert(L.botaoComprar.text:find('ReadyCheck%-Ready') and L.botaoComprar.text:find('Comprar por 25s'), L.botaoComprar.text)
-            L.comprar()
-            assert(#lances == 1 and lances[1][1] == 2)
+            assert(L.linhas[1].text:find('Luvas Baixas'), L.linhas[1].text)
+            assert(L.linhas[2].text == '')
+        ''')
+
+    def test_game_refusal_is_learned_and_never_bought_again(self):
+        self.lua.run('''
+            SPELL_FAILED_CANT_BE_DISENCHANTED = 'Item cannot be disenchanted'
+            SanTTosLeilaoDB.paraDesencantar[700] = 1
+            bolsa = {[2] = 700}
+            evento('PLAYER_LOGIN'); relogio = relogio + 10
+            alvo = 'Leiloeiro Bom'; SlashCmdList.SANTTOSLEILAO('leiloeiro')
+            assert(corpo('STFLeilao') == '/cast Desencantar\\n/use 0 2', corpo('STFLeilao'))
+            evento('UI_ERROR_MESSAGE', 51, 'Item cannot be disenchanted')
+            assert(SanTTosLeilaoDB.naoDesencanta[700] and SanTTosLeilaoDB.paraDesencantar[700] == nil)
+            assert(corpo('STFLeilao'):find('SanTTosLeilao_Passo'))
+            evento('AUCTION_HOUSE_SHOW'); L.procurar()
+            browse = {{itemKey = {itemID = 700, itemLevel = 12}, minPrice = 100}}
+            evento('AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
+            assert(L.linhas[1].text == '')
+            -- o tooltip dizendo que não desencanta também tira da lista
+            dicas[800] = {'Machado', 'Cannot be disenchanted'}
+            L.procurar(); browse = {{itemKey = {itemID = 800, itemLevel = 12}, minPrice = 100}}
+            evento('AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
+            assert(L.linhas[1].text == '')
+        ''')
+
+    def test_macros_get_free_keys_and_choose_the_mode(self):
+        self.lua.run('''
+            evento('PLAYER_LOGIN'); relogio = relogio + 10
+            SlashCmdList.SANTTOSLEILAO('leiloeiro')
+            assert(SanTTosLeilaoDB.leiloeiro == 'Leiloeiro Bom')
+            assert(corpo('STFLeilaoEss') == "/run SanTTosLeilao_Modo('essencia')\\n/targetexact Leiloeiro Bom")
+            assert(corpo('STFLeilaoPo') == "/run SanTTosLeilao_Modo('po')\\n/targetexact Leiloeiro Bom")
+            assert(atalhos.F7 == 'ALGO_DO_JOGADOR')                  -- não rouba tecla ocupada
+            assert(atalhos.F6 == 'MACRO STFLeilao' and atalhos.F9 == 'MACRO STFLeilaoEss' and atalhos.F10 == 'MACRO STFLeilaoPo')
+            local v = L.valoresDaLinha()
+            assert(v[5] == 117 and v[6] == 120 and v[7] == 121, v[5] .. ' ' .. v[6] .. ' ' .. v[7])
+            assert(tem('MACROS') and not tem('SEM_LEILOEIRO'))
+            SanTTosLeilao_Modo('po'); assert(L.cfg.modo == 'po' and SanTTosLeilaoDB.cfg.modo == 'po')
+        ''')
+
+    def test_one_key_buys_a_whole_round_then_closes_the_auction_house(self):
+        self.lua.run('''
+            evento('AUCTION_HOUSE_SHOW')
+            SanTTosLeilao_Passo()                                      -- procura
+            assert(ultimaBusca and tem('PROCURANDO') and tem('AH'))
+            browse = {{itemKey = {itemID = 700, itemLevel = 12}, minPrice = 2000}}
+            evento('AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
+            SanTTosLeilao_Passo()                                      -- confere
+            assert(buscou.itemID == 700 and tem('CONFERINDO'))
+            busca = {{auctionID = 1, buyoutAmount = 2000, quantity = 1}, {auctionID = 2, buyoutAmount = 2500, quantity = 1}}
+            evento('ITEM_SEARCH_RESULTS_UPDATED', {itemID = 700, itemLevel = 12})
+            assert(tem('ARMADO'))
+            SanTTosLeilao_Passo(); SanTTosLeilao_Passo()               -- compra os dois
+            assert(#lances == 2 and lances[2][1] == 2)
+            assert(tem('RODADA_FIM'))
+            local v = L.valoresDaLinha(); assert(v[10] == 2 and v[16] == 2, v[16])   -- 2 comprados, 2 no correio
+            SanTTosLeilao_Passo()                                      -- rodada acabou: fecha o leilão
+            assert(ahFechado == 1)
+        ''')
+
+    def test_mailbox_takes_only_what_was_bought_then_disenchants(self):
+        self.lua.run('''
+            evento('PLAYER_LOGIN'); relogio = relogio + 10
+            SlashCmdList.SANTTOSLEILAO('leiloeiro')
+            SanTTosLeilaoDB.paraDesencantar[700] = 2
+            cartas = {{itens = {999}}, {itens = {700}}, {itens = {700}, cod = 500}, {itens = {700}}}
+            SanTTosLeilao_Passo()                                      -- longe de tudo: liga a Tecla de interação
+            assert(cvars.SoftTargetInteract == '3')
+            evento('MAIL_SHOW')
+            assert(corpo('STFLeilao'):find('SanTTosLeilao_Passo'))
+            SanTTosLeilao_Passo(); SanTTosLeilao_Passo()
+            assert(#bolsa == 2 and #cartas[1].itens == 1 and #cartas[3].itens == 1)   -- não pega a dele nem a com cobrança
+            SanTTosLeilao_Passo()
+            assert(correioFechado == 1 and tem('CORREIO_FIM'))
+            evento('MAIL_CLOSED')
+            assert(cvars.SoftTargetInteract == '0')
+            assert(corpo('STFLeilao') == '/cast Desencantar\\n/use 0 1', corpo('STFLeilao'))
+            assert(L.valoresDaLinha()[15] == 1 and L.valoresDaLinha()[8] == 2)
+            evento('UNIT_SPELLCAST_SUCCEEDED', 'player', 'x', 13262)
+            table.remove(bolsa, 1); evento('BAG_UPDATE_DELAYED')
+            assert(corpo('STFLeilao') == '/cast Desencantar\\n/use 0 1')
+            evento('UNIT_SPELLCAST_SUCCEEDED', 'player', 'x', 13262)
+            table.remove(bolsa, 1); evento('BAG_UPDATE_DELAYED')
+            assert(corpo('STFLeilao'):find('SanTTosLeilao_Passo') and L.valoresDaLinha()[8] == 0)
+        ''')
+
+    def test_full_bags_stop_taking_and_close_the_mailbox(self):
+        self.lua.run('''
+            SanTTosLeilaoDB.paraDesencantar[700] = 1
+            cartas = {{itens = {700}}}
+            livresNaBolsa = 0
+            evento('MAIL_SHOW'); SanTTosLeilao_Passo()
+            assert(#bolsa == 0 and correioFechado == 1 and tem('CHEIO'))
+        ''')
+
+    def test_spending_limit_ends_the_round(self):
+        self.lua.run('''
+            SlashCmdList.SANTTOSLEILAO('gasto 0.1')                    -- 10 prata
+            evento('AUCTION_HOUSE_SHOW'); SanTTosLeilao_Passo()
+            browse = {{itemKey = {itemID = 800, itemLevel = 18}, minPrice = 7000}}
+            evento('AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
+            SanTTosLeilao_Passo()
+            busca = {{auctionID = 7, buyoutAmount = 12000, quantity = 1}}
+            busca[1].buyoutAmount = 7000
+            evento('ITEM_SEARCH_RESULTS_UPDATED', {itemID = 800, itemLevel = 18})
+            SanTTosLeilao_Passo()
+            assert(#lances == 0 and tem('LIMITE') and tem('RODADA_FIM'))
         ''')
 
     def test_without_auctionator_it_explains_and_does_not_search(self):
         self.lua.run('''
             Auctionator = nil; ultimaBusca = nil
-            evento('AUCTION_HOUSE_SHOW'); L.procurar()
-            assert(ultimaBusca == nil)
+            evento('AUCTION_HOUSE_SHOW'); SanTTosLeilao_Passo()
+            assert(ultimaBusca == nil and tem('SEM_AUCTIONATOR'))
         ''')
+
+    def test_strip_line_is_read_by_the_app(self):
+        from PIL import Image, ImageDraw
+        from prototype.leilao import decode_leilao, AH, ARMADO
+        self.lua.run('''
+            evento('AUCTION_HOUSE_SHOW'); SanTTosLeilao_Passo()
+            browse = {{itemKey = {itemID = 700, itemLevel = 12}, minPrice = 2000}}
+            evento('AUCTION_HOUSE_BROWSE_RESULTS_UPDATED'); SanTTosLeilao_Passo()
+            busca = {{auctionID = 1, buyoutAmount = 2000, quantity = 1}}
+            evento('ITEM_SEARCH_RESULTS_UPDATED', {itemID = 700, itemLevel = 12})
+            L.pintarLinha()
+            cores = ''
+            for _, c in ipairs(L.celulas) do
+                cores = cores .. math.floor(c.cor[1]*15+.5) .. ':' .. math.floor(c.cor[2]*15+.5) .. ':' .. math.floor(c.cor[3]*15+.5) .. ','
+            end
+        ''')
+        cells = [tuple(int(x)*17 for x in c.split(':')) for c in self.global_text('cores').split(',') if c]
+        image = Image.new('RGB', (216, 30))
+        draw = ImageDraw.Draw(image)
+        for i in range(16):        # paleta da linha 1 da faixa principal
+            draw.rectangle(((i+4)*6, 0, (i+4)*6+5, 5), fill=(i*17,)*3)
+        for col, color in enumerate(cells):
+            draw.rectangle((col*6, 24, col*6+5, 29), fill=color)
+        lp = decode_leilao(image, (0, 0, 216, 18))
+        self.assertTrue(lp.has(AH) and lp.has(ARMADO))
+        self.assertEqual((lp.ofertas, lp.mode), (1, 'essencia'))
 
 
 if __name__ == '__main__':

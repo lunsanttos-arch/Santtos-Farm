@@ -722,7 +722,7 @@ class Dashboard:
             key = self.farm.key if self.farm else None
             self.app.reason.configure(text={None: 'Escolha um farm para começar.',
                                             'pesca': 'Siga os passos da aba Pesca: Ensaio primeiro, depois Pescar.',
-                                            'leilao': 'O Leilão roda dentro do jogo. Siga os passos desta aba.'}.get(
+                                            'leilao': 'Grave o caminho até o correio e clique em Começar na aba Leilão.'}.get(
                 key, 'Comece pelo botão principal. Ele indica o próximo passo.'))
         if hasattr(self, 'home_note'):
             self.home_note.configure(text=(f'{self.farm.title} está rodando. Pare (F8) antes de trocar de farm.'

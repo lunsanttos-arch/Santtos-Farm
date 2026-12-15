@@ -31,8 +31,8 @@ FARMS = (
           'Confirma a sua boia pelo cursor do mouse', 'Para com bolsa cheia, combate ou F8'),
          ('Pesca',), 'Pesca', 'Pesca'),
     Farm('leilao', 'Leilão', '💰',
-         'Acha no leilão o que vale mais desencantado do que custa.',
-         ('Preços do Auctionator decidem o que compensa', 'Um clique seu em cada compra e cada desencanto',
+         'Compra no leilão, pega no correio e desencanta. Em loop até o F8.',
+         ('Magic Essence (armas) ou Strange Dust (roupas)', 'Preços do Auctionator decidem o que compensa',
           'Só desencanta o que ele mesmo comprou'),
          ('Leilão',), 'Leilão', 'Leilão'),
 )

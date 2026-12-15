@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: SanTTos Leilão
-## Notes: Acha itens baratos no leilão para desencantar, usando os preços do Auctionator.
+## Notes: Compra no leilão para desencantar (preços do Auctionator), pega no correio e desencanta.
 ## Author: SanTTos
-## Version: 0.3.0
-## OptionalDeps: Auctionator
+## Version: 0.4.0
+## OptionalDeps: Auctionator, SanTTosFarmTelemetry
 ## SavedVariables: SanTTosLeilaoDB
 Leilao.lua
