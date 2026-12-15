@@ -58,7 +58,12 @@ C_AuctionHouse = {
     GetItemSearchResultInfo = function(k, i) return busca[i] end,
     PlaceBid = function(id, valor) table.insert(lances, {id, valor}) end,
     CloseAuctionHouse = function() ahFechado = ahFechado + 1 end,
+    GetNumCommoditySearchResults = function(id) return #(mercadorias[id] or {}) end,
+    GetCommoditySearchResultInfo = function(id, i) return {unitPrice = mercadorias[id][i]} end,
 }
+mercadorias = {}
+-- responde a conferência do preço dos materiais (sem resultado = fica o do Auctionator)
+function conferir() for _ = 1, 3 do if ultimaBusca then return end; evento('COMMODITY_SEARCH_RESULTS_UPDATED', buscou.itemID) end end
 dicas = {}
 local function linhas(t) local r = {}; for _, x in ipairs(t or {}) do r[#r + 1] = {leftText = x} end; return {lines = r} end
 C_TooltipInfo = {GetItemByID = function(id) return linhas(dicas[id]) end,
@@ -254,7 +259,7 @@ class LeilaoTests(unittest.TestCase):
     def test_one_key_buys_a_whole_round_then_closes_the_auction_house(self):
         self.lua.run('''
             evento('AUCTION_HOUSE_SHOW')
-            SanTTosLeilao_Passo()                                      -- procura
+            SanTTosLeilao_Passo(); conferir()                          -- confere o preço e procura
             assert(ultimaBusca and tem('PROCURANDO') and tem('AH'))
             browse = {{itemKey = {itemID = 700, itemLevel = 12}, minPrice = 2000}}
             evento('AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
@@ -309,7 +314,7 @@ class LeilaoTests(unittest.TestCase):
     def test_spending_limit_ends_the_round(self):
         self.lua.run('''
             SlashCmdList.SANTTOSLEILAO('gasto 0.1')                    -- 10 prata
-            evento('AUCTION_HOUSE_SHOW'); SanTTosLeilao_Passo()
+            evento('AUCTION_HOUSE_SHOW'); SanTTosLeilao_Passo(); conferir()
             browse = {{itemKey = {itemID = 800, itemLevel = 18}, minPrice = 7000}}
             evento('AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
             SanTTosLeilao_Passo()
@@ -320,10 +325,28 @@ class LeilaoTests(unittest.TestCase):
             assert(#lances == 0 and tem('LIMITE') and tem('RODADA_FIM'))
         ''')
 
+    def test_each_round_checks_the_current_material_price_first(self):
+        self.lua.run('''
+            local M = L.MATERIAIS
+            mercadorias[M.lmagic] = {2500, 2000}                     -- agora a Lesser custa 20s (Auctionator: 30s)
+            evento('AUCTION_HOUSE_SHOW'); SanTTosLeilao_Passo()
+            assert(buscou.itemID == M.lmagic and ultimaBusca == nil and tem('PROCURANDO'))
+            evento('COMMODITY_SEARCH_RESULTS_UPDATED', M.lmagic)
+            assert(buscou.itemID == M.gmagic)
+            relogio = relogio + 5; L.verificarConferencia()           -- a Greater não respondeu: segue
+            assert(ultimaBusca and L.preco(M.lmagic) == 2000 and L.preco(M.gmagic) == 8000)
+            browse = {{itemKey = {itemID = 700, itemLevel = 12}, minPrice = 2200},    -- abaixo de 30s, acima de 20s
+                      {itemKey = {itemID = 800, itemLevel = 12}, minPrice = 1500}}
+            evento('AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
+            assert(L.linhas[1].text:find('Machado Baixo') and L.linhas[2].text == '', L.linhas[1].text)
+            relogio = relogio + 1801                                  -- preço velho: volta ao Auctionator
+            assert(L.preco(M.lmagic) == 3000)
+        ''')
+
     def test_without_auctionator_it_explains_and_does_not_search(self):
         self.lua.run('''
             Auctionator = nil; ultimaBusca = nil
-            evento('AUCTION_HOUSE_SHOW'); SanTTosLeilao_Passo()
+            evento('AUCTION_HOUSE_SHOW'); SanTTosLeilao_Passo(); conferir()
             assert(ultimaBusca == nil and tem('SEM_AUCTIONATOR'))
         ''')
 
@@ -331,7 +354,7 @@ class LeilaoTests(unittest.TestCase):
         from PIL import Image, ImageDraw
         from prototype.leilao import decode_leilao, AH, ARMADO
         self.lua.run('''
-            evento('AUCTION_HOUSE_SHOW'); SanTTosLeilao_Passo()
+            evento('AUCTION_HOUSE_SHOW'); SanTTosLeilao_Passo(); conferir()
             browse = {{itemKey = {itemID = 700, itemLevel = 12}, minPrice = 2000}}
             evento('AUCTION_HOUSE_BROWSE_RESULTS_UPDATED'); SanTTosLeilao_Passo()
             busca = {{auctionID = 1, buyoutAmount = 2000, quantity = 1}}

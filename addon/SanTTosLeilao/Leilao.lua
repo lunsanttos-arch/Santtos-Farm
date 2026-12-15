@@ -121,7 +121,13 @@ end
 -- ------------------------------------------------------------------ leitura do jogo
 local function agora() return GetTime and GetTime() or 0 end
 
+-- Preço do material: o conferido agora no leilão (menor preço por unidade, vale 30 min);
+-- sem ele, o do Auctionator.
+local precoAgora = {}
+L.precoAgora = precoAgora
 function L.preco(itemID)
+    local p = precoAgora[itemID]
+    if p and agora() - p[2] < 1800 then return p[1] end
     local api = Auctionator and Auctionator.API and Auctionator.API.v1
     if not (api and api.GetAuctionPriceByItemID) then return nil end
     local ok, v = pcall(api.GetAuctionPriceByItemID, 'SanTTos Leilao', itemID)
@@ -385,6 +391,71 @@ local function analisar()
 end
 L.analisar = analisar
 
+-- ------------------------------------------------------------------ preço de agora dos materiais
+local conferencia = nil      -- {lista = {itemIDs}, i = n, id = atual, desde = t}
+local CURTO = {[M.lmagic] = 'Lesser Magic', [M.gmagic] = 'Greater Magic', [M.strange] = 'Strange Dust'}
+
+local function materiaisDoModo()
+    if cfg.modo == 'essencia' then return {M.lmagic, M.gmagic} end
+    if cfg.modo == 'po' then return {M.strange} end
+    return {}
+end
+
+local function textoPrecos()
+    local partes = {}
+    for _, id in ipairs(materiaisDoModo()) do
+        local p = L.preco(id)
+        if p then partes[#partes + 1] = CURTO[id] .. ' ' .. L.dinheiro(p) end
+    end
+    return #partes > 0 and (' (' .. table.concat(partes, ' · ') .. ')') or ''
+end
+
+local function chaveDe(id)
+    if C_AuctionHouse.MakeItemKey then return C_AuctionHouse.MakeItemKey(id) end
+    return {itemID = id, itemLevel = 0, itemSuffix = 0, battlePetSpeciesID = 0}
+end
+
+local function conferirProximo()
+    local c = conferencia
+    if not c then return end
+    c.i = c.i + 1
+    local id = c.lista[c.i]
+    if not id then
+        conferencia = nil
+        L.procurar()
+        return
+    end
+    c.id, c.desde = id, agora()
+    C_AuctionHouse.SendSearchQuery(chaveDe(id), porPreco(), false)
+end
+
+-- Começo da rodada: confere no leilão o preço de agora da essência ou do pó, depois procura os itens.
+function L.iniciarRodada()
+    rodada.procurou = true
+    local lista = materiaisDoModo()
+    if not (C_AuctionHouse and C_AuctionHouse.SendSearchQuery) or #lista == 0 then L.procurar() return end
+    conferencia = {lista = lista, i = 0}
+    ofertas, compra, procurando, procurouEm = {}, nil, true, agora()
+    avisar('Conferindo o preço de agora de ' .. NOME_MODO[cfg.modo] .. '…')
+    conferirProximo()
+end
+
+function L.precoDoMaterial(id, valor)
+    if conferencia and conferencia.id == id then
+        if valor and valor > 0 then precoAgora[id] = {valor, agora()} end
+        conferirProximo()
+    end
+end
+
+-- A busca do material não respondeu em 4 s: segue com o Auctionator.
+function L.verificarConferencia()
+    if conferencia and agora() - (conferencia.desde or 0) > 4 then conferirProximo() end
+end
+
+function L.conferindoMaterial(id)
+    return conferencia ~= nil and conferencia.id == id
+end
+
 function L.procurar()
     erro = nil
     if not (C_AuctionHouse and C_AuctionHouse.SendBrowseQuery) then
@@ -418,7 +489,7 @@ function L.procurar()
     C_AuctionHouse.SendBrowseQuery({searchString = '', sorts = porPreco(), filters = filtros, minLevel = 0, maxLevel = 0,
         itemClassFilters = quais})
     ofertas, compra, procurando, procurouEm = {}, nil, true, agora()
-    avisar('Procurando ' .. NOME_MODO[cfg.modo] .. '…')
+    avisar('Procurando ' .. NOME_MODO[cfg.modo] .. textoPrecos() .. '…')
     desenhar()
 end
 
@@ -503,7 +574,7 @@ function L.resultadosDoItem(chave)
     end
 end
 
-botaoProcurar:SetScript('OnClick', function() rodada.procurou = true; L.procurar() end)
+botaoProcurar:SetScript('OnClick', function() L.iniciarRodada() end)
 botaoComprar:SetScript('OnClick', function() L.comprar() end)
 
 -- ------------------------------------------------------------------ correio
@@ -690,8 +761,7 @@ function SanTTosLeilao_Passo()
         elseif #ofertas > 0 then
             L.comprar()
         elseif not rodada.procurou then
-            rodada.procurou = true
-            L.procurar()
+            L.iniciarRodada()
         else
             rodada.fim = true
             if C_AuctionHouse and C_AuctionHouse.CloseAuctionHouse then C_AuctionHouse.CloseAuctionHouse() end
@@ -812,6 +882,7 @@ faixa5:SetScript('OnUpdate', function(_, dt)
     if acumulado >= 0.1 then
         acumulado = 0
         L.pintarLinha()
+        L.verificarConferencia()
         if pendente then L.sincronizarMacro() end
     end
 end)
@@ -821,7 +892,8 @@ local eventos = CreateFrame('Frame')
 L.eventos = eventos
 for _, nome in ipairs({'ADDON_LOADED', 'PLAYER_LOGIN', 'PLAYER_ENTERING_WORLD', 'AUCTION_HOUSE_SHOW', 'AUCTION_HOUSE_CLOSED',
                        'AUCTION_HOUSE_BROWSE_RESULTS_UPDATED', 'AUCTION_HOUSE_BROWSE_RESULTS_ADDED',
-                       'ITEM_SEARCH_RESULTS_UPDATED', 'BAG_UPDATE_DELAYED', 'PLAYER_REGEN_ENABLED',
+                       'ITEM_SEARCH_RESULTS_UPDATED', 'COMMODITY_SEARCH_RESULTS_UPDATED', 'BAG_UPDATE_DELAYED',
+                       'PLAYER_REGEN_ENABLED',
                        'UNIT_SPELLCAST_SUCCEEDED', 'UNIT_SPELLCAST_FAILED', 'UI_ERROR_MESSAGE', 'MAIL_SHOW',
                        'MAIL_CLOSED'}) do
     pcall(eventos.RegisterEvent, eventos, nome)
@@ -900,7 +972,7 @@ eventos:SetScript('OnEvent', function(_, evento, a, b, c)
     elseif evento == 'AUCTION_HOUSE_CLOSED' then
         L.ahAberto = false
         janela:Hide()
-        procurando, compra = false, nil
+        procurando, compra, conferencia = false, nil, nil
         L.sincronizarMacro()
     elseif evento == 'MAIL_SHOW' then
         L.mailAberto = true
@@ -916,8 +988,30 @@ eventos:SetScript('OnEvent', function(_, evento, a, b, c)
         L.sincronizarMacro()
     elseif evento == 'AUCTION_HOUSE_BROWSE_RESULTS_UPDATED' or evento == 'AUCTION_HOUSE_BROWSE_RESULTS_ADDED' then
         if procurando then analisar() end
+    elseif evento == 'COMMODITY_SEARCH_RESULTS_UPDATED' then
+        if L.conferindoMaterial(a) then
+            local menor
+            for i = 1, (C_AuctionHouse.GetNumCommoditySearchResults and C_AuctionHouse.GetNumCommoditySearchResults(a) or 0) do
+                local r = C_AuctionHouse.GetCommoditySearchResultInfo(a, i)
+                if r and r.unitPrice and (not menor or r.unitPrice < menor) then menor = r.unitPrice end
+            end
+            L.precoDoMaterial(a, menor)
+        end
     elseif evento == 'ITEM_SEARCH_RESULTS_UPDATED' then
-        L.resultadosDoItem(a)
+        if type(a) == 'table' and L.conferindoMaterial(a.itemID) then
+            -- Material vendido como item comum (não "mercadoria"): menor preço por unidade.
+            local menor
+            for i = 1, C_AuctionHouse.GetNumItemSearchResults(a) or 0 do
+                local r = C_AuctionHouse.GetItemSearchResultInfo(a, i)
+                if r and r.buyoutAmount and (r.quantity or 0) > 0 then
+                    local unidade = math.floor(r.buyoutAmount / r.quantity)
+                    if not menor or unidade < menor then menor = unidade end
+                end
+            end
+            L.precoDoMaterial(a.itemID, menor)
+        else
+            L.resultadosDoItem(a)
+        end
     end
 end)
 

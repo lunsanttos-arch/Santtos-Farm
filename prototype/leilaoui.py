@@ -179,8 +179,9 @@ class AuctionPanel:
         self.status.pack(anchor='w', pady=(8, 0))
         self.counts = app.label(run, '', 10, MUTED)
         self.counts.pack(anchor='w')
-        ui.hint(run, 'Precisa do Auctionator com scan completo feito e do saque automático ligado no WoW. '
-                     'Sem o app, a janela ao lado do leilão funciona com cliques.')
+        ui.hint(run, 'A cada rodada o preço da essência ou do pó é conferido no próprio leilão (o Auctionator fica '
+                     'de reserva). Ligue o saque automático no WoW. Sem o app, a janela ao lado do leilão funciona '
+                     'com cliques.')
         self.refresh_route()
         self.poll()
 

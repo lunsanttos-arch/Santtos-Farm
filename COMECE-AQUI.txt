@@ -1,14 +1,16 @@
-SanTTos Farm 0.11.1 - LEILAO AUTOMATICO (novo)
+SanTTos Farm 0.11.2 - LEILAO AUTOMATICO (novo)
 
 Compra no leilao, vai ao correio, pega os itens e desencanta. Repete ate o F8.
 Antes de comecar ele pergunta: Magic Essence (compra armas) ou Strange Dust
 (compra roupas). Compra o item verde mais barato que o que ele da: arma mais
 barata que 1 Lesser/Greater Magic Essence; roupa mais barata que o Strange
-Dust que costuma sair dela. Precos do Auctionator.
+Dust que costuma sair dela. A cada rodada ele confere no proprio leilao o
+preco de agora da essencia ou do po (o Auctionator fica de reserva).
 Preparar (uma vez):
 1. Instale o Auctionator. Aba Addon > Atualizar addon. No WoW ligue
    "SanTTos Leilao" na lista de addons e digite /reload.
-2. Faca um scan completo no Auctionator. Ligue o saque automatico.
+2. Ligue o saque automatico. (Um scan completo no Auctionator ajuda como
+   reserva, mas nao precisa repetir: o preco e conferido a cada rodada.)
 3. Selecione o leiloeiro e digite /leilao leiloeiro (cria os macros e atalhos).
 4. Aba Leilao do app: pare do lado do leiloeiro, clique em Gravar caminho,
    ande ate a caixa de correio, pare de frente para ela e clique em
