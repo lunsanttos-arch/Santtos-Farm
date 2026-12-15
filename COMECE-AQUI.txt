@@ -6,11 +6,14 @@ do que custa e depois voce vende o po e as essencias.
    Feche e abra o WoW. Ligue "SanTTos Leilao" na lista de addons.
 2. No jogo, faca um scan completo no Auctionator (os precos saem dele).
 3. Abra o leilao: ao lado aparece a janela SanTTos Leilao. Procurar > Comprar.
+   Ele compra arma/armadura verde mais barata que a essencia que ela da
+   (Lesser ou Greater Magic Essence, pelo preco do Auctionator).
    1o clique confere o preco, 2o clique compra. O item vai para o correio.
 4. Pegue no correio. Botao "Desencantar (N)": um clique por item.
    Ele so desencanta o que o addon comprou. Shift + arrastar move o botao.
 5. Venda o po e as essencias na aba Vender do Auctionator.
-Ajustes no chat: /leilao margem 25 · /leilao lucro 20 · /leilao gasto 100
+Ajustes no chat: /leilao gasto 100 · /leilao modo valor (compra pelo valor
+de tudo que sai no desencanto) · /leilao modo essencia (volta ao padrao)
 
 
 SanTTos Farm 0.9.0 - MENU DE ENTRADA

@@ -5,7 +5,9 @@ local L = {}
 SanTTosLeilao = L
 
 local floor, min = math.floor, math.min
-local PADRAO = {margem = 25, lucro = 2000, gasto = 0}  -- margem %, lucro mínimo (cobre), gasto máx. por sessão (ouro, 0 = sem limite)
+-- modo 'essencia': compra item verde mais barato que a essência que ele dá (Lesser/Greater Magic Essence etc.)
+-- modo 'valor': compra pelo valor médio de tudo que sai no desencanto, com margem e lucro mínimo
+local PADRAO = {modo = 'essencia', margem = 25, lucro = 2000, gasto = 0}  -- margem %, lucro mínimo (cobre), gasto máx. (ouro, 0 = sem limite)
 local CORTE_LEILAO = 0.05   -- o leilão fica com 5% de cada venda
 local ENCANTAMENTO = 333    -- linha de perícia
 local DESENCANTAR = 13262   -- feitiço Desencantar
@@ -84,6 +86,13 @@ function L.valor(classe, qualidade, nivel, preco)
         end
     end
     return floor(total), pericia
+end
+
+-- Essência que um item verde dá ao desencantar (itemID) e a perícia mínima.
+function L.essencia(classe, qualidade, nivel)
+    if (classe ~= 2 and classe ~= 4) or qualidade ~= 2 or type(nivel) ~= 'number' or nivel < 5 then return nil end
+    local f = faixa(VERDE, nivel)
+    return M[f[4]], f[10]
 end
 
 -- Quanto dá para pagar no máximo: tira o corte do leilão, a margem e o lucro mínimo.
@@ -241,8 +250,18 @@ local function analisar()
         local chave = r.itemKey
         if chave and r.minPrice and r.minPrice > 0 then
             local nome, qualidade, classe = infoItem(chave.itemID)
-            local valor, precisa = L.valor(classe, qualidade, chave.itemLevel, L.preco)
-            if valor and (not pericia or pericia == 0 or (precisa or 1) <= pericia) then
+            local podeDesencantar = function(precisa) return not pericia or pericia == 0 or (precisa or 1) <= pericia end
+            if cfg.modo == 'essencia' then
+                local essencia, precisa = L.essencia(classe, qualidade, chave.itemLevel)
+                local referencia = essencia and L.preco(essencia)
+                if referencia and r.minPrice < referencia and podeDesencantar(precisa) then
+                    lista[#lista + 1] = {chave = chave, nome = nome, qualidade = qualidade, preco = r.minPrice,
+                                         teto = referencia - 1, lucro = referencia - r.minPrice}
+                end
+            end
+            local valor, precisa = nil, nil
+            if cfg.modo ~= 'essencia' then valor, precisa = L.valor(classe, qualidade, chave.itemLevel, L.preco) end
+            if valor and podeDesencantar(precisa) then
                 local teto = L.teto(valor, cfg)
                 if r.minPrice <= teto then
                     lista[#lista + 1] = {chave = chave, nome = nome, qualidade = qualidade, preco = r.minPrice,
@@ -276,13 +295,19 @@ function L.procurar()
         avisar('Auctionator não encontrado. Instale e ligue o Auctionator.')
         return
     end
-    if not (L.preco(M.strange) or L.preco(M.illusion) or L.preco(M.soul) or L.preco(M.dream)) then
+    if cfg.modo == 'essencia' then
+        if not (L.preco(M.lmagic) or L.preco(M.gmagic)) then
+            avisar('O Auctionator ainda não tem preço da Lesser/Greater Magic Essence. Faça um scan completo nele primeiro.')
+            return
+        end
+    elseif not (L.preco(M.strange) or L.preco(M.illusion) or L.preco(M.soul) or L.preco(M.dream)) then
         avisar('O Auctionator ainda não tem preço dos pós. Faça um scan completo nele primeiro.')
         return
     end
     local filtros = {}
     local enum = Enum and Enum.AuctionHouseFilter or {}
-    for _, nome in ipairs({'UncommonQuality', 'RareQuality', 'EpicQuality'}) do
+    local qualidades = cfg.modo == 'essencia' and {'UncommonQuality'} or {'UncommonQuality', 'RareQuality', 'EpicQuality'}
+    for _, nome in ipairs(qualidades) do
         if enum[nome] then filtros[#filtros + 1] = enum[nome] end
     end
     local classes = Enum and Enum.ItemClass or {}
@@ -477,7 +502,11 @@ SLASH_SANTTOSLEILAO1 = '/leilao'
 SlashCmdList.SANTTOSLEILAO = function(texto)
     local comando, numero = (texto or ''):lower():match('^%s*(%S*)%s*(%S*)')
     numero = tonumber(numero)
-    if comando == 'margem' and numero then
+    if comando == 'modo' and (numero == nil) and texto:lower():find('valor') then
+        cfg.modo = 'valor'
+    elseif comando == 'modo' and texto:lower():find('ess') then
+        cfg.modo = 'essencia'
+    elseif comando == 'margem' and numero then
         cfg.margem = numero
     elseif comando == 'lucro' and numero then
         cfg.lucro = floor(numero * 100)      -- digitado em prata
@@ -487,11 +516,14 @@ SlashCmdList.SANTTOSLEILAO = function(texto)
         db.paraDesencantar = {}
         L.atualizarDesencanto()
     elseif comando ~= '' then
-        print('SanTTos Leilão: /leilao margem 25 · /leilao lucro 20 (prata) · /leilao gasto 100 (ouro, 0 = sem limite) · /leilao zerar')
+        print('SanTTos Leilão: /leilao modo essencia · /leilao modo valor · /leilao margem 25 · /leilao lucro 20 (prata) · '
+            .. '/leilao gasto 100 (ouro, 0 = sem limite) · /leilao zerar')
         return
     end
     salvar()
-    print(('SanTTos Leilão: margem %d%% · lucro mínimo %s · gasto máx. %s · gasto nesta sessão %s'):format(
-        cfg.margem, L.dinheiro(cfg.lucro), cfg.gasto > 0 and (cfg.gasto .. 'g') or 'sem limite', L.dinheiro(gasto)))
+    local regra = cfg.modo == 'essencia' and 'mais barato que a essência que o item dá'
+        or ('valor do desencanto, margem ' .. cfg.margem .. '%, lucro mínimo ' .. L.dinheiro(cfg.lucro))
+    print(('SanTTos Leilão: compra %s · gasto máx. %s · gasto nesta sessão %s'):format(
+        regra, cfg.gasto > 0 and (cfg.gasto .. 'g') or 'sem limite', L.dinheiro(gasto)))
 end
 L.cfg = cfg

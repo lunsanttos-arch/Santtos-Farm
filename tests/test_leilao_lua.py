@@ -30,11 +30,12 @@ function GetProfessions() return 1 end
 function GetProfessionInfo() return 'Encantamento', nil, 150, 300, nil, nil, 333 end
 -- itemID -> {nome, qualidade, classe}
 itens = {[100] = {'Botas Verdes', 2, 4}, [200] = {'Espada Verde', 2, 2}, [300] = {'Capa Azul', 3, 4},
-         [400] = {'Peixe', 1, 0}, [500] = {'Elmo Alto', 2, 4}}
+         [400] = {'Peixe', 1, 0}, [500] = {'Elmo Alto', 2, 4},
+         [600] = {'Luvas Baixas', 2, 4}, [700] = {'Adaga Baixa', 2, 2}}
 C_Item = {GetItemInfo = function(id) local i = itens[id]; if i then return i[1], nil, i[2] end end,
           GetItemInfoInstant = function(id) local i = itens[id]; return id, nil, nil, nil, nil, i and i[3] end}
 precos = {[11176] = 10000, [11175] = 30000, [11178] = 50000, [11177] = 40000, [16204] = 20000, [16203] = 60000,
-          [14344] = 90000}
+          [14344] = 90000, [10938] = 3000, [10939] = 8000}
 Auctionator = {API = {v1 = {GetAuctionPriceByItemID = function(caller, id) assert(caller); return precos[id] end}}}
 Enum = {AuctionHouseFilter = {UncommonQuality = 3, RareQuality = 4, EpicQuality = 5},
         ItemClass = {Armor = 4, Weapon = 2}, AuctionHouseSortOrder = {Price = 0}}
@@ -101,6 +102,7 @@ class LeilaoTests(unittest.TestCase):
 
     def test_search_lists_only_items_worth_disenchanting_best_first(self):
         self.lua.run('''
+            SlashCmdList.SANTTOSLEILAO('modo valor')
             evento('AUCTION_HOUSE_SHOW')
             L.procurar()
             assert(#ultimaBusca.filters == 3 and #ultimaBusca.itemClassFilters == 2)
@@ -119,6 +121,7 @@ class LeilaoTests(unittest.TestCase):
 
     def test_two_clicks_buy_cheapest_safe_auction_and_queue_disenchant(self):
         self.lua.run('''
+            SlashCmdList.SANTTOSLEILAO('modo valor')
             evento('AUCTION_HOUSE_SHOW'); L.procurar()
             browse = {{itemKey = {itemID = 300, itemLevel = 43}, minPrice = 10000}}
             evento('AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
@@ -146,6 +149,7 @@ class LeilaoTests(unittest.TestCase):
     def test_spending_limit_blocks_purchase(self):
         self.lua.run('''
             SlashCmdList.SANTTOSLEILAO('gasto 1')   -- 1 ouro
+            SlashCmdList.SANTTOSLEILAO('modo valor')
             evento('AUCTION_HOUSE_SHOW'); L.procurar()
             browse = {{itemKey = {itemID = 300, itemLevel = 43}, minPrice = 10000}}
             evento('AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
@@ -154,6 +158,37 @@ class LeilaoTests(unittest.TestCase):
             evento('ITEM_SEARCH_RESULTS_UPDATED', {itemID = 300, itemLevel = 43})
             L.comprar()
             assert(#lances == 0)
+        ''')
+
+    def test_default_buys_greens_cheaper_than_the_essence_they_give(self):
+        self.lua.run('''
+            assert(L.cfg.modo == 'essencia')
+            evento('AUCTION_HOUSE_SHOW'); L.procurar()
+            assert(#ultimaBusca.filters == 1 and ultimaBusca.filters[1] == 3)   -- só verdes
+            browse = {
+                {itemKey = {itemID = 600, itemLevel = 12}, minPrice = 2500},    -- Lesser Magic custa 30s: compra
+                {itemKey = {itemID = 600, itemLevel = 12}, minPrice = 3000},    -- mesmo preço: não compra
+                {itemKey = {itemID = 700, itemLevel = 18}, minPrice = 7000},    -- Greater Magic custa 80s: compra
+                {itemKey = {itemID = 700, itemLevel = 18}, minPrice = 9000},    -- mais caro que a Greater
+                {itemKey = {itemID = 300, itemLevel = 43}, minPrice = 1},       -- azul fica de fora
+            }
+            evento('AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
+            assert(L.linhas[1].text:find('Adaga Baixa'), L.linhas[1].text)
+            assert(L.linhas[2].text:find('Luvas Baixas'), L.linhas[2].text)
+            assert(L.linhas[3].text == '')
+            L.comprar()
+            busca = {{auctionID = 1, buyoutAmount = 7000, quantity = 1}, {auctionID = 2, buyoutAmount = 8000, quantity = 1}}
+            evento('ITEM_SEARCH_RESULTS_UPDATED', {itemID = 700, itemLevel = 18})
+            L.comprar()
+            assert(#lances == 1 and lances[1][1] == 1)
+            assert(L.botaoComprar.text == 'Comprar', L.botaoComprar.text)   -- o de 80s não entra
+        ''')
+
+    def test_essence_mode_waits_for_essence_prices(self):
+        self.lua.run('''
+            precos[10938] = nil; precos[10939] = nil; ultimaBusca = nil
+            evento('AUCTION_HOUSE_SHOW'); L.procurar()
+            assert(ultimaBusca == nil)
         ''')
 
     def test_without_auctionator_it_explains_and_does_not_search(self):

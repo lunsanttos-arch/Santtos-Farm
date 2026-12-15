@@ -6,7 +6,8 @@ from .theme import PANEL, BORDER, TEXT, MUTED, TEAL
 STEPS = (
     ('Prepare', 'Instale o Auctionator (versão Forever) e o nosso addon pela aba Addon. '
                 'No jogo, faça um scan completo no Auctionator: é dele que saem os preços.'),
-    ('Procure', 'Abra o leilão. Ao lado aparece a janela SanTTos Leilão. Clique em Procurar.'),
+    ('Procure', 'Abra o leilão. Ao lado aparece a janela SanTTos Leilão. Clique em Procurar: ele lista as armas '
+                'e armaduras verdes mais baratas que a essência que dão (Lesser ou Greater Magic Essence).'),
     ('Compre', 'Clique em Comprar: o 1º clique confere o preço, o 2º compra. '
                'Repita para os próximos. O item chega pelo correio.'),
     ('Desencante', 'Pegue os itens no correio. Aparece o botão Desencantar: um clique por item. '
@@ -14,8 +15,9 @@ STEPS = (
     ('Venda', 'Poste o pó e as essências na aba Vender do Auctionator.'),
 )
 COMMANDS = (
-    ('/leilao margem 25', 'quanto abaixo do valor o item tem que estar (%)'),
-    ('/leilao lucro 20', 'lucro mínimo por item, em prata'),
+    ('/leilao modo valor', 'compra pelo valor de tudo que sai no desencanto (volta: /leilao modo essencia)'),
+    ('/leilao margem 25', 'no modo valor: quanto abaixo do valor o item tem que estar (%)'),
+    ('/leilao lucro 20', 'no modo valor: lucro mínimo por item, em prata'),
     ('/leilao gasto 100', 'gasto máximo por sessão, em ouro (0 = sem limite)'),
 )
 
