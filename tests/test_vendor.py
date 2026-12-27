@@ -270,8 +270,8 @@ class BankTripTests(unittest.TestCase):
         self.assertEqual(sum(1 for m in w.mobs.values() if m.skinned), 4)
         order = [m for m in reasons(r) if m.startswith(('Bolsas', 'Só 1', 'Vendido', 'Guardado'))]
         self.assertTrue(any('Indo ao banco' in m for m in reasons(r)))
-        self.assertLess(reasons(r).index(next(m for m in reasons(r) if 'Indo ao vendedor' in m)),
-                        reasons(r).index(next(m for m in reasons(r) if 'Indo ao banco' in m)), order)
+        # Banco sempre depois de vender (a lista de motivos guarda só os últimos; confere em cada ida).
+        self.assertTrue(all('Vendido' in m for m in order if 'Indo ao banco' in m), order)
 
     def test_bank_only_route(self):
         cfg = SimConfig(tab_cone=1.2, vendor_api=True, free_bags=3, junk_per_loot=0, leather_per_skin=1)
@@ -415,14 +415,16 @@ class CraftLightLeatherTests(unittest.TestCase):
         self.assertTrue(any('Vendido' in m or 'voltando para a rota' in m for m in reasons(r)[sold_at:]))
         self.assertEqual(sum(1 for m in w.mobs.values() if m.skinned), 3)
 
-    def test_leaves_animal_form_to_craft_and_lets_the_attack_macro_shift_back(self):
-        """14/12: em forma animal o jogo recusa fabricar. Farma de Felino: o macro de ataque volta à forma."""
+    def test_leaves_animal_form_to_craft_and_shifts_back_before_farming(self):
+        """14/12: em forma animal o jogo recusa fabricar. 16/12: depois volta para Felino."""
         cfg = SimConfig(tab_cone=1.2, vendor_api=True, craft_api=True, form_api=True, soft_api=True,
                         free_bags=3, junk_per_loot=1, scraps=6)
         r, policy, w = play(mobs(3), cfg)
         self.assertEqual(policy.crafts, 1, reasons(r)[-10:])
         presses = [a for _, a, _ in r.actions if a == 'craft']
-        self.assertEqual(len(presses), 2, 'abre e fabrica (saindo da forma); não lança Forma de Urso')
+        self.assertEqual(len(presses), 3, 'abre, fabrica (saindo da forma) e volta à forma')
+        self.assertTrue(w.in_form)
+        self.assertTrue(any('De volta à forma animal' in m for m in reasons(r)))
         self.assertEqual(sum(1 for m in w.mobs.values() if m.skinned), 3)
 
     def test_no_scraps_skips_crafting(self):
@@ -651,7 +653,7 @@ class MailKeepsFarmingTests(unittest.TestCase):
         policy = GrindPolicy(mail_route(vendor=False), GrindSettings(survival=SurvivalSettings(food_key='8')))
         r = run(policy, w, limit=200)
         text = ' '.join(reasons(r))
-        self.assertIn('voltando pelo caminho do correio', text)
+        self.assertIn('voltando pelos caminhos gravados', text)
         self.assertIn('De volta à rota', text)
 
 

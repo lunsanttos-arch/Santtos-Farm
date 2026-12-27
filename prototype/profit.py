@@ -157,3 +157,85 @@ def report(app):
     except ValueError as exc:
         return str(exc)
     return report_text(db, yields.load_prices(app.data), hours_by_day(app.data), path.parents[1].name)
+
+
+# ------------------------------------------------------------------ números da aba (26/12)
+# "O rendimento nunca funcionou": o app lia só o personagem que o WoW gravou por último — o
+# secundário, que entra para vender e não farma. Agora lê todos: quem mais matou é o farm e os
+# outros contam como vendedores (moedas que entraram). A aba mostra só números.
+LEATHER_ENDINGS = ('leather', 'hide', 'scraps')
+LEATHER_STARTS = ('couro', 'pele', 'retalho')
+KNOWN_LEATHER = {783, 2318, 2319, 2934, 4232, 4234, 4235, 4236, 4304, 8169, 8170, 8171, 249427, 249428}
+
+
+def is_leather(item, names):
+    name = str(names.get(item) or '').strip().lower()
+    if not name:
+        return item in KNOWN_LEATHER
+    return name.endswith(LEATHER_ENDINGS) or name.startswith(LEATHER_STARTS)
+
+
+def load_characters(app):
+    """[(personagem, SanTTosFarmDB)] de todos os personagens desta conta que têm o addon."""
+    wow_dir = app.profile.get('wow_dir')
+    if not wow_dir:
+        raise ValueError('A pasta do WoW ainda não é conhecida: use Preparar > Instalar / atualizar addon.')
+    out = []
+    for path in yields.find_saved_variables(wow_dir):
+        try:
+            db = yields.parse_lua_table(path.read_text(encoding='utf-8', errors='replace')).get('SanTTosFarmDB')
+        except (OSError, ValueError):
+            continue
+        if isinstance(db, dict):
+            out.append((path.parents[1].name, db))
+    if not out:
+        raise ValueError('O WoW ainda não gravou dados do addon. Digite /reload no jogo e clique em Atualizar.')
+    return out
+
+
+def _ledger(db):
+    return {k: v for k, v in (db.get('ledger') or {}).items() if isinstance(v, dict)}
+
+
+def summary(characters, sessions, days=7):
+    """Números da aba: couro por dia e por sessão (cada tipo) e ganho médio, nos últimos dias farmados."""
+    kills = lambda db: sum(int(d.get('kills') or 0) for d in _ledger(db).values())
+    characters = list(characters)
+    farm_name, farm = max(characters, key=lambda c: kills(c[1]))
+    ledger = _ledger(farm)
+    active = sorted((day for day, d in ledger.items() if int(d.get('kills') or 0) > 0), reverse=True)[:days]
+    if not active:
+        return None
+    names = item_names(farm)
+    count = sum(1 for s in sessions if s.get('tarefa', 'rota') == 'rota' and int(s.get('esfolas') or 0) > 0
+                and str(s.get('inicio', ''))[:10] in active) or len(active)
+    totals, crafted, gain = {}, 0, 0.0
+    for day in active:
+        d = ledger[day]
+        for item, qty in (d.get('skin') or {}).items():
+            item = int(item)
+            if is_leather(item, names):
+                totals[item] = totals.get(item, 0)+int(qty)
+        crafted += int(d.get('crafted') or 0)
+        gain += float(d.get('coin') or 0)+float(d.get('sold') or 0)-float(d.get('repair') or 0)-float(d.get('postage') or 0)
+    sellers = []
+    for name, db in characters:
+        if name == farm_name:
+            continue
+        got = sum(float((_ledger(db).get(day) or {}).get('coin') or 0) for day in active)
+        if got:
+            sellers.append(name)
+            gain += got
+    rows = [(names.get(item, f'item {item}'), qty/len(active), qty/count)
+            for item, qty in sorted(totals.items(), key=lambda kv: -kv[1])]
+    if crafted:
+        rows.append(('Light Leather fabricado', crafted/len(active), crafted/count))
+    return {'farm': farm_name, 'sellers': sellers, 'days': len(active), 'sessions': count, 'rows': rows,
+            'gain_day': gain/len(active), 'gain_session': gain/count}
+
+
+def load_sessions(data_dir):
+    try:
+        return json.loads((Path(data_dir)/SESSIONS).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return []

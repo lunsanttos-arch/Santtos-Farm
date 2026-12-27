@@ -6,18 +6,18 @@
   "regions": {
     "health": {
       "box": [
-        514,
-        775,
-        638,
-        791
+        595,
+        849,
+        728,
+        872
       ],
       "kind": "color",
-      "hue": 0.2910420939145506,
-      "saturation": 0.7697858436362279,
-      "value": 0.5677740526262318,
+      "hue": 0.07759853680671118,
+      "saturation": 0.9596746896488009,
+      "value": 0.6283825407557658,
       "template": "",
       "threshold": 0.94,
-      "baseline": 0.75
+      "baseline": 0.6521739130434783
     },
     "energy": {
       "box": [
@@ -36,40 +36,40 @@
     },
     "target": {
       "box": [
-        1282,
-        776,
-        1406,
-        789
+        1254,
+        856,
+        1387,
+        875
       ],
       "kind": "color",
-      "hue": 0.2909703356317243,
-      "saturation": 0.7626303652436908,
-      "value": 0.5793238674780257,
+      "hue": 0.2909868533736495,
+      "saturation": 0.7741820804722094,
+      "value": 0.5651061700597304,
       "template": "",
       "threshold": 0.94,
-      "baseline": 0.9230769230769231
+      "baseline": 0.6842105263157895
     },
     "hostile": {
       "box": [
-        1281,
-        754,
-        1407,
-        776
+        1278,
+        750,
+        1408,
+        779
       ],
       "kind": "color",
-      "hue": 0.01379273272811728,
-      "saturation": 0.9272965727293944,
-      "value": 0.33306930693069303,
+      "hue": 0.1254015968317448,
+      "saturation": 0.9340698330527261,
+      "value": 0.43351403306420605,
       "template": "",
       "threshold": 0.94,
-      "baseline": 0.7272727272727273
+      "baseline": 0.6896551724137931
     },
     "combat": {
       "box": [
-        485,
-        786,
-        516,
-        813
+        533,
+        822,
+        599,
+        902
       ],
       "kind": "template",
       "hue": 0.0,
@@ -159,18 +159,20 @@
   "combat_profile_version": 1,
   "wow_dir": "C:\\Program Files (x86)\\World of Warcraft\\_forever_",
   "route": {
-    "potion_key": "0",
+    "potion_key": "9",
     "potion_below": "45",
-    "flee_below": "35",
+    "mana_potion_key": "=",
+    "mana_potion_below": "30",
+    "flee_below": "26",
     "flee_enabled": true,
-    "heal_key": "8",
-    "food_key": "9",
+    "heal_key": "7",
+    "food_key": "8",
     "rest_below": "60",
-    "rest_until": "95",
+    "rest_until": "92",
     "max_hours": "6.0",
     "require_known_skin": true,
     "skip_elites": true,
-    "route": "rota-1",
+    "route": "rota-2",
     "attack_neutral": false,
     "level_above": "2",
     "use_vendor": true,
@@ -178,16 +180,27 @@
     "sell_below": "1",
     "sell_at_end": true,
     "use_craft": true,
-    "use_mail": false
+    "use_mail": true,
+    "skin_found": true
   },
   "fishing": {
     "fish_key": "=",
-    "sensitivity": "0,62",
-    "max_hours": "2",
+    "sensitivity": "0,44",
+    "max_hours": "0",
     "stop_free_slots": "1",
     "stop_on_combat": true,
     "save_images": true,
-    "area": null
+    "sem_limite": true,
+    "area": [
+      0.3469,
+      0.262,
+      0.6661,
+      0.5917
+    ]
   },
-  "last_farm": "pesca"
+  "last_farm": "couro",
+  "leilao": {
+    "wait_minutes": "5",
+    "mode": "essencia"
+  }
 }

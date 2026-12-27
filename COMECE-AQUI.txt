@@ -1,3 +1,86 @@
+SanTTos Farm 0.12.0 - AVISO DE VERSAO NOVA (GITHUB)
+
+O app agora confere no GitHub (lunsanttos-arch/Santtos-Farm) se existe versao
+mais nova. Se existir, aparece ao lado do numero da versao, la em cima:
+"v0.12.1 disponivel - atualizar". Clique, confirme, e depois feche e abra o app
+(e na aba Addon clique em Atualizar + /reload no WoW).
+Seu perfil, rotas e ajustes (pasta data) nunca sao trocados. Os arquivos
+antigos ficam guardados em backup-atualizacao.
+
+SanTTos Farm 0.11.13 - PROCURA DE CORPOS POR DISTANCIA
+
+A procura de corpos no chao agora acontece a cada 15 jardas andadas na patrulha
+(antes era a cada 8 s). Parado, ele nao repete a procura.
+
+SanTTos Farm 0.11.12 / addon 0.7.35 - PROCURA MAIS CORPOS NO CHAO
+
+Cada toque do STFCorpo agora procura varios bichos de uma vez (antes era um nome
+por vez, a cada 8 s). E o addon aprende sozinho os bichos esfolaveis da regiao:
+todo bicho que ele seleciona e que voce ja esfolou antes entra na lista.
+Atualize o addon na aba Addon.
+
+Cura e comida: so sao usadas no descanso, fora de combate, quando a vida fica
+abaixo de "Descansar abaixo (%)" nos Ajustes.
+
+SanTTos Farm 0.11.11 / addon 0.7.34 - CORPOS DE OUTROS JOGADORES
+
+Corpo que outro jogador matou e NAO saqueou: o jogo nao deixa ninguem alem dele
+saquear nem esfolar. Antes o app ficava 15 s apertando; agora desiste na hora e
+segue a rota. Corpos ja saqueados continuam sendo esfolados. O addon passa a
+guardar as mensagens de recusa do jogo (para diagnostico). Atualize o addon na aba Addon.
+
+SanTTos Farm 0.11.10 - LEITURA DA BARRA DE VIDA CORRIGIDA
+
+A barra de vida laranja (Druida) era lida sempre como ~96-100%: a moldura dourada
+na ponta direita contava como vida. Quando a vida caia abaixo de ~60%, a leitura
+falhava e a rota parava com "Barra de vida ilegivel". Agora le a vida de verdade,
+e fugir, pocao e descansar voltam a funcionar na hora certa. Nao precisa mexer no addon.
+(O jogo nao deixa o addon ler a vida, entao continua pela tela.)
+
+SanTTos Farm 0.11.9 / addon 0.7.33 - VIDA PELO ADDON
+
+A rota parava com "Barra de vida ilegivel" no meio da luta, mesmo com a barra
+na tela. Agora o addon informa a vida do personagem direto do jogo e o app usa
+esse valor; a leitura da tela fica so de reserva. Atualize o addon na aba Addon.
+
+SanTTos Farm 0.11.8 / addon 0.7.32 - ESFOLA CORPOS DE OUTROS JOGADORES
+
+Na patrulha, a cada 8 s ele procura pelo nome (macro STFCorpo) corpos de bichos
+que voce ja esfolou antes. Achou um corpo esfolavel: vai ate ele, esfola e volta.
+Bicho vivo nunca e atacado por isso. Se o corpo estiver a mais de 25 m, desiste.
+Liga/desliga em Ajustes > "Esfolar corpos deixados por outros jogadores".
+Atualize o addon na aba Addon.
+
+SanTTos Farm 0.11.7 / addon 0.7.31 - POCAO DE MANA
+
+Ajustes > Tecla da pocao de mana e Mana abaixo (%). Em combate, com a mana
+abaixo do valor, usa a pocao. Divide a espera de 2 min com a pocao de vida (a
+de vida tem preferencia). Atualize o addon na aba Addon.
+
+SanTTos Farm 0.11.6 - SO PELOS CAMINHOS GRAVADOS
+
+Viagens sem caminho gravado (ir ao vendedor/correio/banco de onde estiver,
+voltar para a rota longe dela, ir ao ponto seguro) agora seguem so pelos
+caminhos ja gravados (rota, ponto seguro, vendedor, correio, banco), como um
+GPS. Antes, perto do ponto seguro, ia em linha reta e prendia no muro.
+
+SanTTos Farm 0.11.5 - ABA DO COURO NOVA
+
+Em cima: Iniciar rota. Embaixo: Preparar e Nova rota (a gravacao da rota,
+do ponto seguro e dos caminhos do vendedor/correio/banco so aparece ao abrir
+Nova rota). Depois: Ir agora, todos os Ajustes e o Rendimento so em numeros
+(cada couro por dia e por sessao, e o ganho medio). O rendimento agora le
+os dois personagens: o que farma e o que vende.
+
+SanTTos Farm 0.11.4 - GRAVAR ROTA NOVA COM VENDEDOR E CORREIO
+
+Corrigido: "Salvar rota" depois de tentar gravar o vendedor longe da rota
+salvava uma copia da rota escolhida. Agora so salva a rota que voce gravou.
+Rota nova em outra regiao: 1) nome novo, Gravar, ande, Ponto seguro aqui,
+Parar, Salvar rota. 2) Do ponto seguro: Gravar caminho ate o vendedor, ande
+ate ele, clique Vendedor. 3) Igual para o correio. Remover agora pede
+confirmacao.
+
 SanTTos Farm 0.11.2 - LEILAO AUTOMATICO (novo)
 
 Compra no leilao, vai ao correio, pega os itens e desencanta. Repete ate o F8.

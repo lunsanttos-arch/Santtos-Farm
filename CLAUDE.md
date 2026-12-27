@@ -2,7 +2,7 @@
 
 App de Windows (Python 3.10–3.14 + Tkinter) com addons de World of Warcraft (Lua) que automatiza farms
 no **WoW Forever** (Classic+ oficial da Blizzard, cliente moderno, `## Interface: 16001`, casa de leilão
-nova `C_AuctionHouse`). Repositório: `lunsanttos-arch/Santtos-Farm` (privado), branch `main`.
+nova `C_AuctionHouse`). Repositório: `lunsanttos-arch/Santtos-Farm` (**público**), branch `main`.
 
 ## Com quem você está falando
 - O dono é o "dono das ideias": **não programa**. Ele pede, você faz o código inteiro, testa e entrega.
@@ -56,9 +56,19 @@ nova `C_AuctionHouse`). Repositório: `lunsanttos-arch/Santtos-Farm` (privado), 
 - Windows: `.venv\Scripts\python -m pytest -q`. Linux: `xvfb-run -a python -m pytest -q`.
 - Em 0.11.2: 522 testes passando.
 
+## Atualização pelo GitHub (0.12.0)
+- `prototype/updater.py`: o app compara `__version__` local com o da `main` no GitHub e mostra
+  "vX disponível · atualizar" no topo. Atualizar baixa o .zip da `main` e copia por cima, sem tocar
+  em `data/`, `.venv/` e logs; o que muda vai para `backup-atualizacao/<versão antiga>/`.
+- Duas pessoas mexem no app (o dono e um amigo), cada uma com o próprio Claude e a própria pasta
+  (instalação por .zip, sem git). Antes de subir: clone/pull a `main`, aplique só as mudanças da pasta
+  local que ainda não estão lá (nunca sobrescreva a `main` com uma pasta mais antiga), rode os testes,
+  suba `__version__` acima do que está na `main` e dê push. Assim o outro recebe o aviso.
+- `data/` não vai para o GitHub (perfil, rotas e logs são de cada um).
+
 ## Entregar uma versão
 1. Suba `__version__` em `prototype/__init__.py` (e `__addon_version__` se mudar `Telemetry.lua`;
    `## Version` no `.toc` do Leilão se mudar `Leilao.lua`).
 2. Atualize o topo do `COMECE-AQUI.txt` com o que mudou, em linguagem simples.
-3. Testes passando → commit em `main` → push.
+3. Testes passando → commit em `main` → push (sem isso o aviso de versão nova não aparece para ninguém).
 4. Diga a ele: aba Addon > Atualizar, e `/reload` no WoW.

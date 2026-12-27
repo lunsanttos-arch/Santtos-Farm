@@ -99,6 +99,16 @@ local function cvar(name)
     local value = text(call(GetCVar, name))
     return value == '1' and 1 or 0
 end
+-- 27/12: mana do Druida em % + 1 (0 = desconhecida), para a poção de mana. Em forma animal o
+-- cliente pode não informar a mana: aí vai 0 e o app não usa a poção.
+local function manaValue()
+    local maxMana = number(call(UnitPowerMax, 'player', 0)) or 0
+    if maxMana <= 0 then return 0 end
+    local mana = number(call(UnitPower, 'player', 0))
+    if not mana then return 0 end
+    if mana == 0 and (number(call(UnitPowerType, 'player')) or 0) ~= 0 then return 0 end
+    return math.floor(math.min(100, math.max(0, mana*100/maxMana))+.5)+1
+end
 -- Consulta apenas texto publico do tooltip do alvo morto. Valores secretos
 -- tornam o resultado desconhecido; nao ha leitura de memoria ou contorno.
 local function corpseSkinState()
@@ -221,7 +231,7 @@ local function errorKind(message)
     if equal('ERR_OUT_OF_RANGE') or equal('SPELL_FAILED_OUT_OF_RANGE') then return 1 end
     if equal('SPELL_FAILED_UNIT_NOT_INFRONT') or equal('ERR_BADATTACKFACING') then return 2 end
     if equal('ERR_INV_FULL') or equal('ERR_INVENTORY_FULL') then return 3 end
-    if equal('SPELL_FAILED_TARGET_NOT_LOOTED') then return 4 end
+    if equal('SPELL_FAILED_TARGET_NOT_LOOTED') or equal('ERR_LOOT_DIDNT_KILL') then return 4 end
     if equal('SPELL_FAILED_TARGET_UNSKINNABLE') then return 5 end
     if equal('SPELL_FAILED_MIN_SKILL') or equal('SPELL_FAILED_REQUIRES_SPELL_FOCUS') then return 6 end
     return 7
@@ -681,10 +691,25 @@ end
 -- o app achava a Couraria aberta, apertava o atalho e nada era fabricado. Agora a janela é conferida
 -- pelo próprio quadro na tela; o evento só vale se o cliente não tiver nenhum desses quadros.
 -- 14/12: em forma animal (gato/urso) a janela abre mas nada é fabricado: o jogo recusa fabricar
--- metamorfoseado. O atalho sai da forma e fabrica. A volta à forma fica com o macro de ataque.
+-- metamorfoseado. O atalho sai da forma e fabrica. 16/12: depois o mesmo atalho volta para a
+-- forma em que o Druida estava (Felino, no farm do usuário).
 local CRAFT_RUN = '/cancelform\n/run SanTTosFarm_Craft()'
+local CAT_FORM = 768
 local function inForm()
     return (number(call(GetShapeshiftForm)) or 0) > 0
+end
+local function noteForm()
+    -- Guarda a forma atual (antes do /cancelform) para voltar a ela depois de fabricar.
+    local index = number(call(GetShapeshiftForm)) or 0
+    if index == 0 then return end
+    local _, _, _, spellID = call(GetShapeshiftFormInfo, index)
+    craft.formSpell = number(spellID) or craft.formSpell
+end
+local function formBody()
+    local id = craft.formSpell
+    if not id and (boolean(call(IsSpellKnown, CAT_FORM)) or boolean(call(IsPlayerSpell, CAT_FORM))) then id = CAT_FORM end
+    local name = id and spellName(id)
+    return name and '/cast '..name or nil
 end
 local function tradeOpen()
     local known = false
@@ -700,6 +725,11 @@ local function tradeOpen()
     return craft.open
 end
 local function craftMode(open)
+    if inForm() then craft.reform = false; noteForm() end
+    if craft.reform and (craft.done or not open) and not craft.working then
+        local body = formBody()
+        if body then return 'form', body end
+    end
     if open then return 'run', CRAFT_RUN end
     return 'cast', openBody()
 end
@@ -719,6 +749,7 @@ function SanTTosFarm_Craft()
         syncCraftMacro()
         return
     end
+    craft.reform = true               -- o macro tirou a forma animal: depois volta a ela
     local count = math.floor(countItem(SCRAP)/3)
     if count < 1 then craft.nothing = true; craft.done = true; craft.seq = (craft.seq+1)%256; return end
     craft.made = countItem(LIGHT)
@@ -1040,6 +1071,54 @@ function SanTTosFarm_Corpse()
     -- Segunda linha do macro: se o nome não trouxe um corpo pendente, a próxima tenta outro nome.
     if not corpseTarget() then corpses.turn = corpses.turn + 1; corpses.nextSync = 0 end
 end
+-- 27/12: nomes dos bichos já esfolados (por personagem). Sem corpo pendente da última luta, o
+-- macro STFCorpo procura por esses nomes corpos deixados por outros jogadores. "/cleartarget
+-- [nodead]" tira a seleção de quem estiver vivo: o app nunca vai atrás de bicho vivo por isso.
+local SCAN_NAMES = 8
+local function skinNames()
+    local known = database().skinMobs
+    if type(known) ~= 'table' then return {} end
+    local list = {}
+    for name, at in pairs(known) do
+        if type(name) == 'string' and type(at) == 'number' then list[#list+1] = {name, at} end
+    end
+    table.sort(list, function(a, b) return a[2] > b[2] end)
+    local names = {}
+    for i = 1, math.min(#list, SCAN_NAMES) do names[i] = list[i][1] end
+    return names
+end
+local function rememberSkinMob()
+    if not boolean(call(UnitIsDeadOrGhost, 'target')) then return end
+    local name = text(call(UnitName, 'target'))
+    if not name or name == '' then return end
+    local db = database()
+    db.skinMobs = type(db.skinMobs) == 'table' and db.skinMobs or {}
+    db.skinMobs[name] = time and time() or 0
+    corpses.nextSync = 0
+end
+-- 27/12 (0.7.35): também guarda o nome de bicho esfolável que aparece no alvo (vivo, pelo histórico
+-- de esfolas, ou morto com "Esfolável"), com a hora: os bichos da região atual ficam na frente.
+local function noteSkinTarget()
+    local name = text(call(UnitName, 'target'))
+    if not name or name == '' or boolean(call(UnitCanAttack, 'player', 'target')) ~= true then return end
+    local db = database()
+    local id = identity('target')
+    local entry = type(db.yield) == 'table' and db.yield[id]
+    local skinnable = type(entry) == 'table' and (tonumber(entry.skins) or 0) > 0
+    if not skinnable and boolean(call(UnitIsDeadOrGhost, 'target')) then skinnable = corpseSkinState() == true end
+    if not skinnable then return end
+    db.skinMobs = type(db.skinMobs) == 'table' and db.skinMobs or {}
+    local now = time and time() or 0
+    if db.skinMobs[name] and db.skinMobs[name] > now - 60 then return end
+    db.skinMobs[name] = now
+    local count, oldest, oldestAt = 0, nil, nil
+    for known, at in pairs(db.skinMobs) do
+        count = count + 1
+        if not oldestAt or at < oldestAt then oldest, oldestAt = known, at end
+    end
+    if count > 30 then db.skinMobs[oldest] = nil end
+end
+local MACRO_MAX = 255
 local function corpseBody()
     local list, names, seen = {}, {}, {}
     for _, kill in pairs(corpses.kills) do list[#list+1] = kill end
@@ -1047,14 +1126,30 @@ local function corpseBody()
     for _, kill in ipairs(list) do
         if not seen[kill.name] then seen[kill.name] = true; names[#names+1] = kill.name end
     end
-    if #names == 0 then return '/run SanTTosFarm_Corpse()' end
-    return '/targetexact '..names[corpses.turn % #names + 1]..'\n/run SanTTosFarm_Corpse()'
+    local tail = '/run SanTTosFarm_Corpse()'
+    if #names > 0 then
+        return '/targetexact '..names[corpses.turn % #names + 1]..'\n/cleartarget [nodead]\n'..tail
+    end
+    -- Procura: vários nomes num toque só. Cada linha só age se a anterior não deixou um corpo
+    -- selecionado ([noexists]); quem estiver vivo é tirado da seleção na hora.
+    names = skinNames()
+    if #names == 0 then return tail end
+    local pool = math.min(#names, 8)
+    local body = ''
+    for i = 0, pool - 1 do
+        local name = names[(corpses.turn + i) % pool + 1]
+        local line = '/targetexact '..(body == '' and '' or '[noexists] ')..name..'\n/cleartarget [nodead]\n'
+        if #body + #line + #tail > MACRO_MAX then break end
+        body = body..line
+    end
+    return body..tail
 end
 local function corpseTick()
     local now = corpseNow()
     if now < corpses.nextSync then return end
     corpses.nextSync = now + .25
     corpseScan(now)
+    pcall(noteSkinTarget)
     local count = 0
     for guid, kill in pairs(corpses.kills) do
         if now - kill.at > CORPSE_TTL then corpses.kills[guid] = nil else count = count + 1 end
@@ -1070,7 +1165,7 @@ local function corpseTick()
     local body = corpseBody()
     local index = number(call(GetMacroIndexByName, CORPSE_MACRO)) or 0
     if index == 0 then
-        if count == 0 or corpses.failed then return end
+        if (count == 0 and #skinNames() == 0) or corpses.failed then return end
         index = number(act('CreateMacro '..tostring(CORPSE_MACRO), CreateMacro, CORPSE_MACRO, CORPSE_ICON, body, nil)) or 0
         if index == 0 then
             corpses.failed = true
@@ -1094,6 +1189,19 @@ local function corpseTick()
         end
     end
     print('SanTTos: sem tecla livre (F6, F7, F9–F12, teclado numérico) para o macro STFCorpo. Associe uma tecla a ele para coletar o 3º corpo em diante.')
+end
+-- 27/12: vida do personagem em % + 1 (0 = não deu para ler). Reserva para quando a barra na
+-- tela fica ilegível (brilho de combate, algo por cima).
+local function healthValue()
+    local maxHealth = number(call(UnitHealthMax, 'player')) or 0
+    if maxHealth <= 0 then return 0 end
+    local health = number(call(UnitHealth, 'player'))
+    if not health then return 0 end
+    return math.floor(math.min(100, math.max(0, health*100/maxHealth))+.5)+1
+end
+local function scanValue()
+    -- bit 17: o macro STFCorpo está pronto para procurar corpos pelo nome (o bit 16 fica livre).
+    return keyVK('MACRO '..CORPSE_MACRO) > 0 and #skinNames() > 0 and 131072 or 0
 end
 local function corpseValue()
     return 256*keyVK('MACRO '..CORPSE_MACRO) + 65536*math.min(math.max(corpses.count, 0), 15)
@@ -1389,6 +1497,13 @@ frame:SetScript('OnEvent', function(self, event, ...)
         local id, message = ...
         message = text(message)
         if message then state.error=nextCount(state.error); state.errorKind=errorKind(message) end
+        if message and state.errorKind == 7 then
+            -- 27/12: guarda as últimas mensagens que o app não conhece, para saber o que o jogo recusou.
+            local db = database()
+            db.errors = type(db.errors) == 'table' and db.errors or {}
+            table.insert(db.errors, 1, (date and date('%H:%M:%S') or '')..' '..message)
+            while #db.errors > 12 do table.remove(db.errors) end
+        end
         if message and craft.working then print('SanTTos: a Couraria recusou: '..message) end
     elseif event:find('^UNIT_SPELLCAST') then
         local unit, castGUID, spellID = ...
@@ -1408,6 +1523,7 @@ frame:SetScript('OnEvent', function(self, event, ...)
                 local id, token, level = state.pendingNpc, state.pendingToken, state.pendingLevel
                 if not castGUID or castGUID ~= state.pendingCast then id=0; token=0; level=0 end
                 state.skin=nextCount(state.skin); state.skinNpc=id; state.skinToken=token
+                pcall(rememberSkinMob)
                 pcall(corpseSkinned)
                 state.skinRank=skinSkill()
                 if id > 0 and level > 0 and state.skinRank > 0 then
@@ -1524,7 +1640,7 @@ frame:SetScript('OnUpdate', function(self, dt)
         state.loot,state.bag,state.cast,state.lastSpell,state.skin,state.skinNpc,state.skinToken,state.skinRank,
         state.casting,rangeState,number(call(UnitReaction,'target','player')) or 0,knownState,knownRank,
         state.errorKind,state.error,keyVK('INTERACTTARGET'),keyVK('TARGETNEARESTENEMY'),keyVK('TARGETLASTTARGET')+(select(2, pcall(corpseValue)) or 0)+(select(2, pcall(softValue)) or 0),
-        keyVK('MOVEBACKWARD')+256*keyVK('FOCUSTARGET')+65536*keyVK('TARGETFOCUS'),rank,cvar('autoInteract'),cvar('autoLootDefault'),spellID,session,state.lootOpenSeq}
+        keyVK('MOVEBACKWARD')+256*keyVK('FOCUSTARGET')+65536*keyVK('TARGETFOCUS'),rank,cvar('autoInteract')+256*(select(2, pcall(healthValue)) or 0),cvar('autoLootDefault')+256*(select(2, pcall(manaValue)) or 0)+(select(2, pcall(scanValue)) or 0),spellID,session,state.lootOpenSeq}
     values[36]=checksum(values)
     for i,value in ipairs(values) do
         value=number(value) or 0
@@ -1551,6 +1667,6 @@ SlashCmdList.SANTTOSFARM=function(message)
     if vendorCommand(message) then return end
     if message == 'off' then frame:Hide(); return end
     if message == 'on' then frame:Show(); return end
-    print('SanTTos 0.7.29: comando não reconhecido ('..message..'). Use: /stf correio Nome Sobrenome | /stf couro | /stf diagnostico | /stf vendedor | /stf banco (com o NPC no alvo) | /stf vender, naovender, guardar, '
+    print('SanTTos 0.7.35: comando não reconhecido ('..message..'). Use: /stf correio Nome Sobrenome | /stf couro | /stf diagnostico | /stf vendedor | /stf banco (com o NPC no alvo) | /stf vender, naovender, guardar, '
         ..'naoguardar [item] | /stf lista | /stf amplo, brancos, verdes, consertar on|off | /stf on | /stf off')
 end

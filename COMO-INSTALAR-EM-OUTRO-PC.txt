@@ -3,10 +3,13 @@ SANTTOS FARM - COMO INSTALAR EM OUTRO PC (Windows 10/11, 64 bits)
 O QUE VOCE PRECISA
 - Internet na primeira vez (o instalador baixa o Python oficial sozinho).
 - WoW Forever instalado no PC novo.
-- O arquivo SanTTos-Farm (o .zip).
+- O arquivo SanTTos-Farm (o .zip). Baixe em
+  https://github.com/lunsanttos-arch/Santtos-Farm > botao verde "Code" > Download ZIP.
+  Depois disso o proprio app avisa quando tiver versao nova (clique em "atualizar").
 
 1. COPIAR
    Copie o .zip para o PC novo e extraia em Documentos.
+   Renomeie a pasta extraida (Santtos-Farm-main) para "Santtos Farm".
    Deve ficar assim: Documentos\Santtos Farm\ (com o "SanTTos Farm.exe" dentro).
    Nao rode de dentro do .zip: extraia primeiro.
 
@@ -31,9 +34,9 @@ O QUE VOCE PRECISA
    Ligue o saque automatico (Opcoes > Controles).
 
 5. PREPARAR
-   O app ja vem com seu perfil, sua rota de couro e o caminho do leilao.
-   Se o monitor ou a resolucao do PC novo forem diferentes, abra a aba
-   Preparar e refaca a calibragem da tela.
+   O .zip do GitHub nao traz perfil nem rotas de ninguem: abra a aba
+   Preparar, faca a calibragem da tela e grave a sua rota na aba Rota.
+   (Se for o seu proprio PC novo, copie a pasta data do PC antigo.)
 
 6. LEILAO (so se for usar)
    No jogo, selecione o leiloeiro e digite /leilao leiloeiro.

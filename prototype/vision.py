@@ -93,10 +93,34 @@ def bar_fraction(frame, region):
     # Espera preenchimento contínuo à esquerda; texto pode causar lacunas pequenas.
     if not any(active):
         return 0.0, 0.0
-    occupied = sum(active)
-    right = max(i for i, value in enumerate(active) if value) + 1
+    # 27/12: o preenchimento é o trecho que começa na esquerda e segue sem buraco grande. Antes
+    # contava até a última coluna colorida da caixa: a moldura dourada na ponta direita fazia a
+    # vida do Druida (cor laranja) ficar sempre em ~96% e sumir quando caía abaixo de ~60%.
+    width = len(active)
+    gap = max(3, width // 25)
+    first = active.index(True)
+    if first > max(2, width * .12):
+        return 0.0, 0.0                      # só cor solta à direita: barra vazia ou ausente
+    right, missing = first, 0
+    for i in range(first, width):
+        if active[i]:
+            right, missing = i + 1, 0
+        else:
+            missing += 1
+            if missing > gap:
+                break
+    occupied = sum(active[:right])
     continuity = occupied / right
-    return right / len(active), continuity
+    full = width
+    if right < width and active[-1]:
+        # Cor colada na ponta direita e separada do preenchimento: é a moldura, onde a barra termina.
+        border = width
+        while border > right and active[border-1]:
+            border -= 1
+        if border - right <= gap:
+            return 1.0, continuity               # o preenchimento chega até a moldura: vida cheia
+        full = border
+    return min(1.0, right / full), continuity
 
 
 def template_score(frame, region, directory):

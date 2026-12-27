@@ -11,6 +11,8 @@ class SurvivalSettings:
     potion_key: str = ''          # poção/pedra de vida (em combate)
     potion_below: float = .45
     potion_cooldown: float = 120.0
+    mana_potion_key: str = ''     # 27/12: poção de mana (em combate); divide a espera com a de vida
+    mana_potion_below: float = .30
     flee_below: float = .35       # em combate: abandona a luta e corre ao ponto seguro
     flee_enabled: bool = True
     flee_timeout: float = 40.0
@@ -22,7 +24,7 @@ class SurvivalSettings:
     rest_timeout: float = 40.0
 
     def validate(self):
-        for name in ('potion_below', 'flee_below', 'rest_below', 'rest_until'):
+        for name in ('potion_below', 'mana_potion_below', 'flee_below', 'rest_below', 'rest_until'):
             value = getattr(self, name)
             if not math.isfinite(value) or not 0 < value < 1:
                 raise ValueError('Percentual inválido: '+name)
@@ -30,9 +32,9 @@ class SurvivalSettings:
             raise ValueError('A fuga precisa começar acima de 25% (abaixo disso o app para por segurança).')
         if not self.rest_below < self.rest_until:
             raise ValueError('"Descansar abaixo de" precisa ser menor que "descansar até".')
-        keys = [k for k in (self.potion_key, self.heal_key, self.food_key) if k]
+        keys = [k for k in (self.potion_key, self.mana_potion_key, self.heal_key, self.food_key) if k]
         if len(set(keys)) != len(keys):
-            raise ValueError('Poção, cura e comida precisam de teclas diferentes.')
+            raise ValueError('Poção de vida, poção de mana, cura e comida precisam de teclas diferentes.')
 
 
 class Rest:
@@ -74,6 +76,14 @@ class PotionTimer:
 
     def want(self, settings, now, health, combat):
         if settings.potion_key and combat and health < settings.potion_below and now >= self.ready_at:
+            self.ready_at = now+settings.potion_cooldown
+            return True
+        return False
+
+    def want_mana(self, settings, now, mana, combat):
+        """mana: 0 a 1, ou None se o addon não informou. No WoW as poções dividem a mesma espera."""
+        if (settings.mana_potion_key and combat and mana is not None and mana < settings.mana_potion_below
+                and now >= self.ready_at):
             self.ready_at = now+settings.potion_cooldown
             return True
         return False

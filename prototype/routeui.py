@@ -23,12 +23,13 @@ from . import yields, profit
 from datetime import datetime
 
 SERVICE_LABELS = {'vendor': 'vendedor', 'bank': 'banco', 'mail': 'correio'}
-DEFAULT_ROUTE = {'potion_key': '', 'potion_below': 45, 'flee_below': 35, 'flee_enabled': True,
+DEFAULT_ROUTE = {'potion_key': '', 'potion_below': 45, 'mana_potion_key': '', 'mana_potion_below': 30,
+                 'flee_below': 35, 'flee_enabled': True,
                  'heal_key': '', 'food_key': '', 'rest_below': 60, 'rest_until': 95,
                  'max_hours': 2.0, 'require_known_skin': False, 'skip_elites': True, 'route': '',
                  'attack_neutral': True, 'level_above': 2, 'use_vendor': True, 'use_bank': True,
                  'sell_below': 4, 'sell_at_end': True, 'use_craft': True,
-                 'use_mail': True}
+                 'use_mail': True, 'skin_found': True}
 
 
 def routes_dir(app):
@@ -42,10 +43,12 @@ def settings_from(config, cast_interval):
         return float(str(config[name]).replace(',', '.'))/100
     survival = SurvivalSettings(
         potion_key=config['potion_key'].strip().upper(), potion_below=pct('potion_below'),
+        mana_potion_key=str(config.get('mana_potion_key', '')).strip().upper(),
+        mana_potion_below=float(str(config.get('mana_potion_below', 30)).replace(',', '.'))/100,
         flee_below=pct('flee_below'), flee_enabled=bool(config['flee_enabled']),
         heal_key=config['heal_key'].strip().upper(), food_key=config['food_key'].strip().upper(),
         rest_below=pct('rest_below'), rest_until=pct('rest_until'))
-    for key in (survival.potion_key, survival.heal_key, survival.food_key):
+    for key in (survival.potion_key, survival.mana_potion_key, survival.heal_key, survival.food_key):
         if key:
             parse_key(key)
     settings = GrindSettings(max_hours=float(str(config['max_hours']).replace(',', '.')),
@@ -55,7 +58,7 @@ def settings_from(config, cast_interval):
                              use_vendor=bool(config['use_vendor']), use_bank=bool(config['use_bank']),
                              sell_below=int(float(str(config['sell_below']).replace(',', '.'))),
                              sell_at_end=bool(config['sell_at_end']), use_craft=bool(config['use_craft']),
-                             use_mail=bool(config['use_mail']),
+                             use_mail=bool(config['use_mail']), skin_found=bool(config.get('skin_found', True)),
                              level_above=int(float(str(config['level_above']).replace(',', '.'))),
                              survival=survival)
     settings.validate()
@@ -95,6 +98,7 @@ def _run_grind(app, hwnd, profile, route_path, errand=None):
     recorder = TransitionRecorder(lambda e: app.log.info(json.dumps({'event': 'transition', **e}, ensure_ascii=False)))
     names = {vk: name for name, vk in KEYS.items()}
     keys = {'attack': profile['keys']['attack'], 'potion': settings.survival.potion_key,
+            'mana_potion': settings.survival.mana_potion_key,
             'heal': settings.survival.heal_key, 'food': settings.survival.food_key}
     packet = base = nav = None
     errors_since = None
@@ -196,7 +200,7 @@ def execute(app, hwnd, action, packet, nav, names, keys):
     elif action == 'jump':
         if nav.jump_vk in names:
             api.tap(names[nav.jump_vk], hwnd, stop)
-    elif action in ('potion', 'heal', 'food', 'attack'):
+    elif action in ('potion', 'mana_potion', 'heal', 'food', 'attack'):
         if keys.get(action):
             api.tap(keys[action], hwnd, stop)
     else:
@@ -234,7 +238,10 @@ def record_loop(app, hwnd, panel):
                     except ValueError as exc:
                         panel.status_text = str(exc)
                         if isinstance(panel.recorder, VendorRecorder):
+                            # 26/12: a gravação do serviço não começou; o gravador da rota volta,
+                            # senão "Salvar rota" salvava uma cópia da rota escolhida.
                             panel.recording = False
+                            panel.recorder = RouteRecorder(panel.name.get())
                 time.sleep(.25)
     except Exception as exc:
         app.log.exception('Falha na gravação da rota')
@@ -259,114 +266,153 @@ class RoutePanel:
         app.root.after(400, self.poll)
 
     def build(self, page):
-        """Mesmo formato da aba Pesca: 4 passos curtos; o que é raro fica recolhido embaixo."""
+        """26/12 (pedido do dono): "Iniciar rota" em cima; "Preparar" e "Nova rota" logo abaixo. A gravação
+        só aparece ao abrir Nova rota; depois os "Ir agora", todos os ajustes e o rendimento só em números."""
         app, ui = self.app, self.ui
         app.label(page, 'Couro: anda pela rota, luta, esfola e segue', 19, bold=True).pack(anchor='w', pady=(0, 10))
 
-        prep = ui.card(page, '1  Antes de começar (no WoW)')
-        prep.pack(fill='x', pady=(0, 12))
-        ui.hint(prep, '• Forma de Urso, perto da rota e sem alvo.\n'
-                      '• Andar para frente (W) e virar (A / D) em teclas simples; Saque automático e Click to Move ligados.\n'
-                      '• Barras de vida e alvo marcadas em Preparar (uma vez por PC).\n'
-                      '• F8 para tudo e solta as teclas.')
-        tools = tk.Frame(prep, bg=PANEL)
-        tools.pack(fill='x', pady=(8, 0))
-        app.button(tools, '⚙  Preparar (jogo e barras)', lambda: ui.show('Preparar')).pack(side='left')
-        app.button(tools, 'Teste sem rota e diagnóstico', lambda: ui.show('Avançado')).pack(side='left', padx=8)
-
-        rec = ui.card(page, '2  Rota')
-        rec.pack(fill='x', pady=(0, 12))
-        row = tk.Frame(rec, bg=PANEL)
+        top = ui.card(page, 'Rota')
+        top.pack(fill='x', pady=(0, 12))
+        row = tk.Frame(top, bg=PANEL)
         row.pack(fill='x')
         group = tk.Frame(row, bg=PANEL)
-        group.pack(side='left', padx=(0, 22))
+        group.pack(side='left', padx=(0, 18))
         app.label(group, 'Rota para farmar', 10, MUTED).pack(anchor='w')
-        self.route_choice = ttk.Combobox(group, textvariable=self.vars['route'], state='readonly', width=24)
+        self.route_choice = ttk.Combobox(group, textvariable=self.vars['route'], state='readonly', width=22)
         self.route_choice.pack(anchor='w', pady=(6, 0))
+        self.start_button = app.button(row, '▶  Iniciar rota', self.start, True)
+        try:
+            self.start_button.configure(font=('Segoe UI Semibold', 13), pady=12, padx=28)
+        except tk.TclError:
+            pass
+        self.start_button.pack(side='left', anchor='s')
+        row = tk.Frame(top, bg=PANEL)
+        row.pack(fill='x', pady=(12, 0))
+        app.button(row, '⚙  Preparar', lambda: ui.show('Preparar')).pack(side='left')
+        self.new_button = app.button(row, '＋  Nova rota', self.toggle_new_route)
+        self.new_button.pack(side='left', padx=8)
+        app.label(row, 'F8 para tudo', 10, MUTED).pack(side='right')
+
+        # Nova rota: fechada até o clique.
+        self.new_box = tk.Frame(top, bg=PANEL)
+        self.new_open = False
+        box = self.new_box
+        row = tk.Frame(box, bg=PANEL)
+        row.pack(fill='x', pady=(14, 0))
         ui.field(row, 'Nome da rota nova', self.name, 16)
-        buttons = tk.Frame(rec, bg=PANEL)
-        buttons.pack(fill='x', pady=(12, 0))
+        buttons = tk.Frame(box, bg=PANEL)
+        buttons.pack(fill='x', pady=(10, 0))
         self.rec_button = app.button(buttons, '●  Gravar', self.toggle_recording, True)
         self.rec_button.pack(side='left')
         app.button(buttons, '⚑  Ponto seguro aqui', self.mark_safe).pack(side='left', padx=8)
         app.button(buttons, '✓  Salvar rota', self.save_route).pack(side='left')
         app.button(buttons, 'Descartar', self.discard).pack(side='left', padx=8)
-        self.status = app.label(rec, self.status_text, 10, TEAL, wraplength=760, justify='left', anchor='w')
+        self.status = app.label(box, self.status_text, 10, TEAL, wraplength=760, justify='left', anchor='w')
         self.status.pack(anchor='w', fill='x', pady=(8, 0))
-        ui.hint(rec, 'Gravar: ande pelo caminho com o WoW na frente e termine perto do início. '
-                     'Marque o ponto seguro num lugar sem mobs.')
+        ui.hint(box, 'Grave andando pelo caminho e termine perto do início; marque o ponto seguro num lugar sem mobs. '
+                     'Salve: a rota fica escolhida. Depois, parado no ponto seguro, grave o caminho de cada serviço '
+                     'e clique em "aqui" ao chegar.')
+        self.service_buttons = {}
+        for kind, label, icon in (('vendor', 'vendedor', '🛒'), ('mail', 'correio', '📬'), ('bank', 'banco', '🏦')):
+            buttons = tk.Frame(box, bg=PANEL)
+            buttons.pack(fill='x', pady=(8, 0))
+            self.service_buttons[kind] = app.button(buttons, f'●  Gravar caminho até o {label}',
+                                                    lambda k=kind: self.toggle_service_recording(k))
+            self.service_buttons[kind].pack(side='left')
+            app.button(buttons, f'{icon}  {label.capitalize()} aqui',
+                       lambda k=kind: self.mark_service(k)).pack(side='left', padx=8)
+            app.button(buttons, f'Remover {label}', lambda k=kind: self.remove_service(k)).pack(side='left')
+        self.vendor_button = self.service_buttons['vendor']
+        ui.hint(box, 'No WoW, com o NPC no alvo: /stf vendedor, /stf banco ou /stf correio Nome Sobrenome.')
 
-        cfg = ui.card(page, '3  Ajustes')
+        go = ui.card(page, 'Ir agora')
+        go.pack(fill='x', pady=(0, 12))
+        errands = tk.Frame(go, bg=PANEL)
+        errands.pack(fill='x')
+        for kind, label in (('safe', '🛡  Ponto seguro'), ('vendor', '🛒  Vendedor'), ('mail', '📬  Correio'),
+                            ('bank', '🏦  Banco')):
+            app.button(errands, label, lambda k=kind: self.start(errand=k)).pack(side='left', padx=(0, 6))
+
+        cfg = ui.card(page, 'Ajustes')
         cfg.pack(fill='x', pady=(0, 12))
         row = tk.Frame(cfg, bg=PANEL)
         row.pack(fill='x')
         ui.field(row, 'Sessão (horas)', self.vars['max_hours'], 5)
         ui.field(row, 'Mobs até N níveis acima', self.vars['level_above'], 4)
+        ui.field(row, 'Ir vender quando sobrarem (espaços)', self.vars['sell_below'], 4)
+        row = tk.Frame(cfg, bg=PANEL)
+        row.pack(fill='x', pady=(10, 0))
         ui.field(row, 'Fugir abaixo (%)', self.vars['flee_below'], 4)
         ui.field(row, 'Descansar abaixo (%)', self.vars['rest_below'], 4)
         ui.field(row, 'até (%)', self.vars['rest_until'], 4)
+        ui.field(row, 'Poção de vida abaixo (%)', self.vars['potion_below'], 4)
         row = tk.Frame(cfg, bg=PANEL)
         row.pack(fill='x', pady=(10, 0))
-        ui.field(row, 'Tecla da poção', self.vars['potion_key'], 5)
-        ui.field(row, 'Poção abaixo (%)', self.vars['potion_below'], 4)
+        ui.field(row, 'Tecla da poção de vida', self.vars['potion_key'], 5)
         ui.field(row, 'Tecla da cura', self.vars['heal_key'], 5)
         ui.field(row, 'Tecla da comida', self.vars['food_key'], 5)
-        self.checks(cfg, (('Atacar mobs amarelos (neutros)', 'attack_neutral'),
-                          ('Ignorar elites e chefes', 'skip_elites'),
-                          ('Só mobs com couro já aprendido', 'require_known_skin'),
-                          ('Fugir para o ponto seguro com vida baixa', 'flee_enabled')))
-        ui.hint(cfg, 'Deixe em branco a tecla que não usar. Abaixo de 25% de vida o app sempre para.')
-
-        run = ui.card(page, '4  Farmar')
-        run.pack(fill='x', pady=(0, 12))
-        actions = tk.Frame(run, bg=PANEL)
-        actions.pack(fill='x')
-        self.start_button = app.button(actions, '▶  Iniciar rota em 5 s', self.start, True)
-        try:
-            self.start_button.configure(font=('Segoe UI Semibold', 12), pady=10, padx=20)
-        except tk.TclError:
-            pass
-        self.start_button.pack(side='left')
-        errands = tk.Frame(run, bg=PANEL)
-        errands.pack(fill='x', pady=(12, 0))
-        app.label(errands, 'Ir agora:', 10, MUTED).pack(side='left', padx=(0, 8))
-        for kind, label in (('safe', '🛡  Ponto seguro'), ('vendor', '🛒  Vendedor'), ('mail', '📬  Correio'),
-                            ('bank', '🏦  Banco')):
-            app.button(errands, label, lambda k=kind: self.start(errand=k)).pack(side='left', padx=(0, 6))
-        ui.hint(run, 'Na primeira vez o personagem anda uns 4 s para calibrar a direção.')
-
-        # Recolhidos: usados de vez em quando.
-        shop = self.fold(page, 'Vendedor, banco e correio')
-        self.checks(shop, (('Ir ao vendedor quando a bolsa encher', 'use_vendor'),
-                           ('Mandar couro e tecido pelo correio', 'use_mail'),
-                           ('Guardar couro e tecido no banco', 'use_bank'),
-                           ('Passar no vendedor no fim da sessão', 'sell_at_end'),
-                           ('Fabricar Light Leather no vendedor', 'use_craft')))
-        row = tk.Frame(shop, bg=PANEL)
+        row = tk.Frame(cfg, bg=PANEL)
         row.pack(fill='x', pady=(10, 0))
-        ui.field(row, 'Ir vender quando sobrarem (espaços)', self.vars['sell_below'], 4)
-        self.service_buttons = {}
-        for kind, label, icon in (('vendor', 'vendedor', '🛒'), ('mail', 'correio', '📬'), ('bank', 'banco', '🏦')):
-            buttons = tk.Frame(shop, bg=PANEL)
-            buttons.pack(fill='x', pady=(8, 0))
-            self.service_buttons[kind] = app.button(buttons, f'●  Gravar caminho até o {label}',
-                                                    lambda k=kind: self.toggle_service_recording(k))
-            self.service_buttons[kind].pack(side='left')
-            app.button(buttons, f'{icon}  {label.capitalize()} aqui', lambda k=kind: self.mark_service(k)).pack(side='left', padx=8)
-            app.button(buttons, f'Remover {label}', lambda k=kind: self.remove_service(k)).pack(side='left')
-        self.vendor_button = self.service_buttons['vendor']
-        ui.hint(shop, 'No WoW: selecione o NPC e digite /stf vendedor, /stf banco ou /stf correio Nome Sobrenome '
-                      '(o addon cria os atalhos). Depois, do ponto seguro, clique em Gravar caminho, ande até o NPC '
-                      'e clique em "aqui". Nunca vende couro, tecido, comida, poção, itens de missão ou verdes.')
+        ui.field(row, 'Tecla da poção de mana', self.vars['mana_potion_key'], 5)
+        ui.field(row, 'Mana abaixo (%)', self.vars['mana_potion_below'], 4)
+        self.checks(cfg, (('Ir ao vendedor quando a bolsa encher', 'use_vendor'),
+                          ('Mandar couro e tecido pelo correio', 'use_mail'),
+                          ('Guardar couro e tecido no banco', 'use_bank'),
+                          ('Fabricar Light Leather no vendedor', 'use_craft'),
+                          ('Esfolar corpos deixados por outros jogadores', 'skin_found'),
+                          ('Passar no vendedor no fim da sessão', 'sell_at_end'),
+                          ('Fugir para o ponto seguro com vida baixa', 'flee_enabled'),
+                          ('Atacar mobs amarelos (neutros)', 'attack_neutral'),
+                          ('Ignorar elites e chefes', 'skip_elites'),
+                          ('Só mobs com couro já aprendido', 'require_known_skin')))
+        ui.hint(cfg, 'Deixe em branco a tecla que não usar. As poções de vida e de mana dividem a mesma espera '
+                     '(2 min); a de vida tem preferência. Abaixo de 25% de vida o app sempre para.')
 
-        yld = self.fold(page, 'Rendimento por mob')
-        buttons = tk.Frame(yld, bg=PANEL)
-        buttons.pack(fill='x')
-        app.button(buttons, 'Ver o que cada mob rende', self.show_yields).pack(side='left')
-        app.button(buttons, '💰  Rentabilidade por dia', self.show_profit).pack(side='left', padx=8)
-        app.button(buttons, 'Preços dos itens', self.edit_prices).pack(side='left')
-        ui.hint(yld, 'Usa o que o addon anotou no saque e na esfola (salvo pelo WoW ao sair ou no /reload).')
+        yld = ui.card(page, 'Rendimento')
+        yld.pack(fill='x', pady=(0, 12))
+        self.yield_box = tk.Frame(yld, bg=PANEL)
+        self.yield_box.pack(fill='x')
+        app.button(yld, '↻  Atualizar', self.refresh_yield).pack(anchor='w', pady=(10, 0))
         self.refresh_routes()
+        self.refresh_yield()
+
+    def toggle_new_route(self):
+        self.new_open = not self.new_open
+        if self.new_open:
+            self.new_box.pack(fill='x')
+        else:
+            self.new_box.pack_forget()
+        self.new_button.configure(text='−  Fechar nova rota' if self.new_open else '＋  Nova rota')
+
+    def refresh_yield(self):
+        """Rendimento só em números: cada couro por dia e por sessão, e o ganho médio."""
+        box = self.yield_box
+        for child in box.winfo_children():
+            child.destroy()
+        label = self.app.label
+        try:
+            numbers = profit.summary(profit.load_characters(self.app), profit.load_sessions(self.app.data))
+        except Exception as exc:
+            label(box, str(exc), 10, MUTED, wraplength=760, justify='left').grid(row=0, column=0, sticky='w')
+            return
+        if not numbers:
+            label(box, 'Ainda sem dias farmados. Farme, digite /reload no WoW e clique em Atualizar.', 10, MUTED
+                  ).grid(row=0, column=0, sticky='w')
+            return
+        fmt = lambda v: f'{v:.0f}' if v >= 10 else f'{v:.1f}'.replace('.', ',')
+        for col, head in enumerate(('Couro', 'por dia', 'por sessão')):
+            label(box, head, 10, MUTED).grid(row=0, column=col, sticky='w' if not col else 'e', padx=(0, 28))
+        for r, (name, per_day, per_session) in enumerate(numbers['rows'], start=1):
+            label(box, name, 11).grid(row=r, column=0, sticky='w', padx=(0, 28), pady=1)
+            label(box, fmt(per_day), 11, bold=True).grid(row=r, column=1, sticky='e', padx=(0, 28))
+            label(box, fmt(per_session), 11).grid(row=r, column=2, sticky='e', padx=(0, 28))
+        r = len(numbers['rows'])+1
+        money = yields.money
+        label(box, f'Ganho médio:  {money(numbers["gain_day"])} por dia  ·  {money(numbers["gain_session"])} por sessão',
+              12, OK, bold=True).grid(row=r, column=0, columnspan=3, sticky='w', pady=(10, 0))
+        sold = f' + vendas de {", ".join(numbers["sellers"])}' if numbers['sellers'] else ''
+        label(box, f'Últimos {numbers["days"]} dias farmados, {numbers["sessions"]} sessões · {numbers["farm"]}{sold}. '
+                   'Atualiza depois do /reload no WoW.', 9, MUTED).grid(row=r+1, column=0, columnspan=3, sticky='w')
 
     def fold(self, page, title, opened=False):
         """Seção recolhível: só o título aparece; um clique abre ou fecha."""
@@ -497,6 +543,7 @@ class RoutePanel:
             self.recorder = VendorRecorder(route, kind=kind)
             hwnd = app.selected_window()
         except Exception as exc:
+            self.recorder = RouteRecorder(self.name.get())
             app.notify(str(exc))
             return
         label = SERVICE_LABELS[kind]
@@ -532,6 +579,13 @@ class RoutePanel:
     def remove_service(self, kind):
         try:
             route = self.selected_route()
+            if getattr(route, kind) is None:
+                self.status_text = f'A rota "{route.name}" não tem {SERVICE_LABELS[kind]} gravado.'
+                return
+            from tkinter import messagebox
+            if not messagebox.askyesno('Remover', f'Apagar o {SERVICE_LABELS[kind]} e o caminho dele da rota '
+                                                  f'"{route.name}"? Para usar de novo, terá que gravar outra vez.'):
+                return
             setattr(route, kind, None)
             setattr(route, kind+'_path', [])
             route.save(self.app.data)
@@ -542,8 +596,8 @@ class RoutePanel:
 
 
     def mark_safe(self):
-        if self.last_nav is None:
-            self.app.notify('Comece a gravação e fique no lugar seguro para marcar o ponto.')
+        if self.last_nav is None or not isinstance(self.recorder, RouteRecorder):
+            self.app.notify('Clique em Gravar (rota nova) e fique no lugar seguro para marcar o ponto.')
             return
         self.recorder.mark_safe((self.last_nav.x, self.last_nav.y))
         self.status_text = 'Ponto seguro marcado.'
@@ -555,6 +609,12 @@ class RoutePanel:
 
     def save_route(self):
         self.recording = False
+        if not isinstance(self.recorder, RouteRecorder) or not self.recorder.route.waypoints:
+            # 26/12: sem isso, "Salvar rota" depois de tentar gravar o vendedor salvava uma cópia
+            # da rota escolhida com o nome novo (rota-2 virou cópia da rota-1, sem serviços).
+            self.app.notify('Nenhuma rota nova gravada. Clique em Gravar, ande pelo caminho, marque o '
+                            'ponto seguro, pare e só então clique em Salvar rota.')
+            return
         route = self.recorder.route
         route.name = self.name.get().strip() or 'rota'
         kept, lost = [], []
@@ -575,7 +635,10 @@ class RoutePanel:
         names = lambda kinds: ', '.join(SERVICE_LABELS[k] for k in kinds)
         extra = (f' Mantidos: {names(kept)}.' if kept else '')+(
             f' O ponto seguro mudou: grave de novo o caminho do {names(lost)}.' if lost else '')
-        self.status_text = f'Rota "{path.stem}" salva com {len(route.waypoints)} pontos.{extra}'
+        todo = [SERVICE_LABELS[k] for k in ('vendor', 'mail') if getattr(route, k) is None]
+        nxt = (f' Agora, do ponto seguro, grave o caminho até o {" e o ".join(todo)} (a rota já está escolhida).'
+               if todo else '')
+        self.status_text = f'Rota "{path.stem}" salva com {len(route.waypoints)} pontos.{extra}{nxt}'
         self.app.reason.configure(text=self.status_text)
 
     def config(self):

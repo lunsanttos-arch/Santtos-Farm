@@ -37,6 +37,12 @@ class Dashboard:
         title_row.pack(anchor='w')
         app.label(title_row, 'SanTTos Farm', 21, bold=True).pack(side='left')
         app.label(title_row, f'  v{__version__}', 10, MUTED).pack(side='left', pady=(8, 0))
+        # Aviso de versão nova no GitHub: só aparece quando existe uma (tela limpa).
+        self.update_label = tk.Label(title_row, text='', font=(FONT_BOLD, 10), fg=WARN, bg=BG, cursor='hand2')
+        self.update_label.bind('<Button-1>', lambda e: self.run_update())
+        self.update_result = None
+        self.updating = False
+        app.root.after(4000, self.check_updates)
         self.profile_label=app.label(titles, 'Druida  /  Skinning', 10, TEAL)
         self.profile_label.pack(anchor='w')
         self.stop_button = app.button(top, '■  PARAR  ·  F8', app.stop, kind='danger')
@@ -130,6 +136,68 @@ class Dashboard:
         tk.Frame(head, bg=PURPLE, width=4, height=18).pack(side='left', padx=(0, 10))
         self.app.label(head, title, 12, bold=True).pack(side='left')
         return card
+
+    # ------------------------------------------------------------ atualização pelo GitHub
+    UPDATE_EVERY_MS = 30*60*1000
+
+    def check_updates(self):
+        import threading
+        from . import updater
+        box = {}
+        threading.Thread(target=lambda: box.setdefault('v', updater.remote_version()), daemon=True).start()
+        def wait(tries=0):
+            if 'v' not in box and tries < 40:
+                self.app.root.after(500, lambda: wait(tries+1))
+                return
+            remote = box.get('v')
+            if remote and updater.is_newer(remote, __version__) and not self.updating:
+                self.remote_version = remote
+                self.update_label.configure(text=f'   ●  v{remote} disponível · atualizar')
+                self.update_label.pack(side='left', pady=(8, 0))
+            self.app.root.after(self.UPDATE_EVERY_MS, self.check_updates)
+        wait()
+
+    def run_update(self):
+        from tkinter import messagebox
+        import threading
+        from . import updater
+        remote = getattr(self, 'remote_version', None)
+        if not remote or self.updating:
+            return
+        if self.session.get('live'):
+            messagebox.showinfo('SanTTos Farm', 'Pare o farm (F8) antes de atualizar.')
+            return
+        if not messagebox.askyesno('Atualizar o SanTTos Farm',
+                                   f'Baixar a versão {remote} do GitHub e atualizar agora?\n\n'
+                                   'Seu perfil, suas rotas e seus ajustes ficam como estão.'):
+            return
+        from .app import BASE
+        self.updating = True
+        self.update_label.configure(text='   Atualizando…', cursor='watch')
+        box = {}
+        def work():
+            try:
+                box['ok'] = updater.update(BASE, __version__)
+            except Exception as error:
+                box['erro'] = str(error) or error.__class__.__name__
+        threading.Thread(target=work, daemon=True).start()
+        def wait():
+            if not box:
+                self.app.root.after(400, wait)
+                return
+            self.updating = False
+            if 'erro' in box:
+                self.update_label.configure(text=f'   ●  v{remote} disponível · atualizar', cursor='hand2')
+                messagebox.showerror('SanTTos Farm', f'Não deu para atualizar: {box["erro"]}\nConfira a internet e tente de novo.')
+                return
+            changed, added, failed = box['ok']
+            self.update_label.configure(text=f'   ✓  v{remote} baixada · feche e abra o app', cursor='arrow')
+            extra = f'\n\nNão deu para trocar (em uso): {", ".join(failed)}' if failed else ''
+            messagebox.showinfo('SanTTos Farm',
+                                f'Pronto: versão {remote} baixada.\n\n'
+                                '1. Feche e abra o SanTTos Farm.\n'
+                                '2. Na aba Addon, clique em Atualizar e dê /reload no WoW.'+extra)
+        wait()
 
     def logo(self, parent):
         """Brasão do SanTTos Farm (assets/santtos.png); sem o arquivo, a marca antiga desenhada."""

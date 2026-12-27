@@ -213,9 +213,13 @@ class VendorRecorder:
         self.points = []
 
     def start_check(self, position):
-        if distance(position, self.route.safe) > 30:
-            raise ValueError(f'Comece a gravação no ponto seguro (você está a '
-                             f'{distance(position, self.route.safe):.0f} jardas dele).')
+        far = distance(position, self.route.safe)
+        if far > 300:
+            raise ValueError(f'Você está longe da rota "{self.route.name}" ({far:.0f} jardas do ponto seguro dela). '
+                             'Para outra região: grave e salve a rota nova primeiro; ela fica escolhida em '
+                             '"Rota para farmar" e aí você grava o vendedor e o correio dela.')
+        if far > 30:
+            raise ValueError(f'Comece no ponto seguro da rota "{self.route.name}" (você está a {far:.0f} jardas dele).')
 
     def add(self, position, map_id=0):
         if not self.points and not getattr(self, 'checked', False):
@@ -317,3 +321,85 @@ class Navigator:
             self.forward = False
             return Drive('fwd_up', 'Parando o movimento.')
         return Drive(None, 'Parado.')
+
+
+# ------------------------------------------------------------------ caminhos conhecidos (27/12)
+JOIN = 6.0          # pontos de caminhos diferentes a até 6 m viram um cruzamento
+
+
+class PathNetwork:
+    """27/12: em trechos sem caminho gravado o urso ia em linha reta e prendia nas paredes (foto do
+    gato preso no muro). Agora tudo o que foi gravado — a rota, o ponto seguro e os caminhos do
+    vendedor, do correio e do banco — vira um mapa de ruas, e a viagem segue só por ele, como um GPS.
+    Em linha reta, só o pedaço até entrar no caminho conhecido mais próximo."""
+
+    def __init__(self, route, point=lambda p: p):
+        self.nodes, self.adj = [], {}
+        wps = [self._node(point(q)) for q in route.waypoints]
+        self._line(wps, closed=route.loop)
+        safe = None
+        if route.safe:
+            safe = self._node(point(route.safe))
+            if wps:
+                self._edge(safe, min(wps, key=lambda i: distance(self.nodes[i], self.nodes[safe])))
+        for kind in ('vendor', 'mail', 'bank'):
+            spot = getattr(route, kind, None)
+            if spot is None:
+                continue
+            ids = [self._node(point(q)) for q in (getattr(route, kind+'_path', None) or [])]+[self._node(point(spot))]
+            self._line(([safe] if safe is not None else [])+ids)
+        for i in range(len(self.nodes)):
+            for j in range(i+1, len(self.nodes)):
+                if j not in self.adj[i] and distance(self.nodes[i], self.nodes[j]) <= JOIN:
+                    self._edge(i, j)
+
+    def _node(self, p):
+        self.nodes.append((float(p[0]), float(p[1])))
+        self.adj[len(self.nodes)-1] = {}
+        return len(self.nodes)-1
+
+    def _edge(self, a, b):
+        if a == b:
+            return
+        d = distance(self.nodes[a], self.nodes[b])
+        self.adj[a][b] = self.adj[b][a] = d
+
+    def _line(self, ids, closed=False):
+        for a, b in zip(ids, ids[1:]):
+            self._edge(a, b)
+        if closed and len(ids) > 2:
+            self._edge(ids[-1], ids[0])
+
+    def nearest(self, p):
+        return min(range(len(self.nodes)), key=lambda i: distance(self.nodes[i], p))
+
+    def plan(self, start, goal):
+        """Pontos até goal andando só pelos caminhos conhecidos (Dijkstra)."""
+        import heapq
+        if not self.nodes:
+            return [goal]
+        a, b = self.nearest(start), self.nearest(goal)
+        best, prev, todo = {a: 0.0}, {}, [(0.0, a)]
+        while todo:
+            d, i = heapq.heappop(todo)
+            if i == b:
+                break
+            if d > best.get(i, 1e18):
+                continue
+            for j, w in self.adj[i].items():
+                if d+w < best.get(j, 1e18):
+                    best[j], prev[j] = d+w, i
+                    heapq.heappush(todo, (d+w, j))
+        if b not in best:
+            return [goal]                    # sem ligação conhecida: o único jeito é direto
+        path, i = [b], b
+        while i != a:
+            i = prev[i]
+            path.append(i)
+        pts = [self.nodes[i] for i in reversed(path)]
+        # Já depois do primeiro ponto (no meio do trecho)? Segue direto para o seguinte.
+        if len(pts) > 1 and distance(start, pts[1]) < distance(pts[0], pts[1]):
+            pts.pop(0)
+        if distance(pts[-1], goal) > 0.5:
+            pts.append(tuple(goal))
+        return pts

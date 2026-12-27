@@ -11,7 +11,7 @@ Prioridades a cada leitura:
 7. Bolsas cheias -> vai ao vendedor (vende o lixo, conserta) e ao banco (guarda couro), se gravados, e volta.
 
 Ações extras para o executor: 'fwd_down', 'fwd_up', 'turn_left:S', 'turn_right:S',
-'jump', 'potion', 'heal', 'food', 'vendor' e 'bank' (macros que selecionam o vendedor e o banqueiro).
+'jump', 'potion', 'mana_potion', 'heal', 'food', 'vendor' e 'bank' (macros que selecionam o vendedor e o banqueiro).
 """
 from dataclasses import dataclass, field
 import math
@@ -37,6 +37,8 @@ UNREADABLE_GRACE = 4.0   # segundos tolerados com a barra de vida ilegível
 WAY_BACK_NEAR = 15.0   # a até 15 m do caminho de um serviço...
 WAY_BACK_FAR = 25.0    # ...e a mais de 25 m da rota: volta pelo caminho gravado
 MAIL_NEXT_BATCH = 2.5  # pausa entre um envio e outro (o servidor ignora envio colado no anterior)
+SCAN_YARDS = 15.0      # 27/12: a cada 15 jardas andadas na patrulha, procura corpo esfolável de outros jogadores
+FOUND_MAX = 25.0       # metros que ele aceita se afastar para esfolar um corpo achado
 TRIP_PHASES = ('IR AO VENDEDOR', 'IR AO BANCO', 'IR AO CORREIO', 'VOLTAR PARA A ROTA')
 SERVICE_PHASES = ('VENDER', 'GUARDAR NO BANCO', 'FABRICAR', 'CORREIO')
 
@@ -55,6 +57,7 @@ class GrindSettings:
     use_vendor: bool = True             # bolsas cheias -> vender no vendedor gravado na rota
     use_bank: bool = True               # ... e guardar couro/tecido no banco gravado na rota
     use_craft: bool = True              # no vendedor: Ruined Leather Scraps -> Light Leather (Couraria)
+    skin_found: bool = True       # 27/12: esfolar corpos que outros jogadores deixaram
     use_mail: bool = True               # mandar couro/tecido pelo correio (/stf correio Nome)
     sell_below: int = 4                 # vai vender quando sobrarem só N espaços livres
     sell_at_end: bool = True            # fim da sessão: passa no vendedor antes de parar
@@ -133,6 +136,13 @@ class GrindPolicy:
     def position(self, nav):
         return self.point((nav.x, nav.y))
 
+    def network(self):
+        """Mapa dos caminhos gravados (rota + serviços): as viagens seguem por ele, não em linha reta."""
+        from .navigation import PathNetwork
+        if getattr(self, '_network', None) is None:
+            self._network = PathNetwork(self.route, self.point)
+        return self._network
+
     def release(self, now, phase, reason):
         """Solta o W antes de mudar para uma fase que não anda."""
         self.nav.keep_moving = False
@@ -142,6 +152,17 @@ class GrindPolicy:
     def summary(self):
         text = f'{self.kills} abates, {self.skins} esfolas, {self.flees} fugas'
         return text+(f', {self.sales} vendas' if self.sales else '')+(f', {self.deposits} idas ao banco' if self.deposits else '')+(f', {self.crafts} fabricações de couro' if self.crafts else '')+(f', {self.mails} envios pelo correio' if self.mails else '')
+
+    @staticmethod
+    def addon_health(v, p):
+        """27/12: a vida que o addon informa (0.7.33+) vale mais que a barra lida na tela, que some
+        com brilho de combate ou algo por cima. Sem o addon novo, fica a barra da tela."""
+        pct = getattr(p, 'health_pct', None) if p is not None else None
+        if pct is None:
+            return v
+        from dataclasses import replace
+        errors = tuple(e for e in v.errors if not e.startswith('Vida'))
+        return replace(v, health=pct, errors=errors, valid=not errors)
 
     # ------------------------------------------------------------ passo
     def step(self, v, p, nav):
@@ -156,6 +177,7 @@ class GrindPolicy:
             return self.go('MORTO', now, 'O personagem morreu. A rota parou; recupere o corpo manualmente.', stop=True)
         if not v.focused or not v.geometry_ok:
             return self.result('O WoW perdeu o foco ou a janela mudou de tamanho.', stop=True)
+        v = self.addon_health(v, p)
         if not v.valid or v.health is None:
             # Algo passou por cima da barra de vida (brilho, texto, cursor) por um instante.
             # Espera a barra voltar sem apertar nada; só para se o problema continuar.
@@ -227,6 +249,9 @@ class GrindPolicy:
             return self.flee(now, nav, f'Vida {v.health:.0%}: fugindo para o ponto seguro.')
         if self.potion.want(s, now, v.health, combat):
             return self.result(f'Vida {v.health:.0%} em combate: usando a poção.', 'potion')
+        mana = getattr(p, 'mana_pct', None)
+        if self.potion.want_mana(s, now, mana, combat):
+            return self.result(f'Mana {mana:.0%} em combate: usando a poção de mana.', 'mana_potion')
 
         if self.phase == 'FUGIR':
             return self.flee_step(now, v, nav, combat)
@@ -252,6 +277,8 @@ class GrindPolicy:
 
         if self.phase in ('LUTAR', 'DEFENDER'):
             return self.engage_step(now, v, p, nav, combat)
+        if self.phase == 'ESFOLAR ACHADO':
+            return self.found_step(now, v, p, nav, combat)
 
         # ---- patrulha
         if self.phase == 'PATRULHA':
@@ -267,10 +294,10 @@ class GrindPolicy:
                 return self.release(now, 'DESCANSAR', f'Vida {v.health:.0%}: parando para descansar.')
             if now-self.last_kill > self.s.idle_minutes*60:
                 return self.to_safe(now, nav, f'Nenhum alvo em {self.s.idle_minutes:g} min.', stop_after=True)
-            found = self.check_candidate(now, v, p, nav)
+            found = self.check_found(now, v, p, nav) or self.check_candidate(now, v, p, nav)
             if found:
                 return found
-            return self.patrol_step(now, nav)
+            return self.patrol_step(now, nav, p)
 
         return self.result('Estado da rota inválido.', stop=True)
 
@@ -316,13 +343,13 @@ class GrindPolicy:
         points = [self.point(w) for w in self.route.waypoints]
         nearest = min(range(len(points)), key=lambda i: distance(pos, points[i]))
         if distance(pos, points[nearest]) > WAY_BACK_FAR:
-            kind, back = self.service_way_back(pos)
-            if back:
+            back = self.network().plan(pos, points[nearest])
+            if len(back) > 1:
                 self.trip = back
                 self.nav.set_goal(self.trip[0], now)
                 action = self.nav.stop().action if release and self.nav.forward else None
                 return self.go('VOLTAR PARA A ROTA', now,
-                               f'{reason} Longe da rota; voltando pelo caminho do {SERVICES[kind]["name"]}.', action)
+                               f'{reason} Longe da rota; voltando pelos caminhos gravados.', action)
         self.index = nearest
         self.nav.set_goal(points[nearest], now)
         self.next_tab = now+self.s.tab_every
@@ -341,7 +368,17 @@ class GrindPolicy:
             self.index += self.direction
         self.nav.set_goal(self.point(self.route.waypoints[self.index]), now)
 
-    def patrol_step(self, now, nav):
+    def patrol_step(self, now, nav, p=None):
+        pos = self.position(nav)
+        last = getattr(self, 'scan_pos', None)
+        walked = None if last is None else ((pos[0]-last[0])**2+(pos[1]-last[1])**2)**.5
+        if (p is not None and self.scan_ready(p) and (walked is None or walked >= SCAN_YARDS)
+                and now >= getattr(self, 'next_scan', 0)):
+            # Macro STFCorpo em modo de procura: seleciona pelo nome o corpo mais próximo de um bicho
+            # já esfolado e tira a seleção se ele estiver vivo. Uma procura a cada 15 jardas andadas.
+            self.scan_pos, self.next_scan, self.scanned_at = pos, now+1.5, now
+            self.found_frames = 0
+            return self.result('Procurando corpos esfoláveis por perto.', 'corpse')
         drive = self.nav.step(now, self.position(nav), nav.facing)
         if drive.status in ('arrived', 'stuck'):
             self.advance_waypoint(now)
@@ -375,6 +412,74 @@ class GrindPolicy:
             return False, 'Elite ou chefe: ignorado.'
         # (A distância do addon foi removida; desde a 0.7.16 esses bits dizem o que está sob o mouse.)
         return True, reason
+
+    def scan_ready(self, p):
+        from .windows import KEYS
+        return (self.s.skin_found and getattr(p, 'corpse_scan', 0) and p.corpse_vk in set(KEYS.values())
+                and p.free_bags > 1)
+
+    def check_found(self, now, v, p, nav):
+        """Logo depois da procura: corpo esfolável perto, de outro jogador ou esquecido → vai esfolar."""
+        if getattr(self, 'scanned_at', None) is None or now-self.scanned_at > 1.5:
+            return None
+        if not (p.cap(1 | 2) and p.flag(1) and p.flag(4) and p.token) or p.flag(8 | 16):
+            return None
+        if self.skipped.get(p.token, -1e9) > now-600:
+            return None
+        if not (p.cap(256) and p.flag(512)):
+            self.skipped[p.token] = now          # não esfolável: não insiste
+            self.scanned_at = None
+            return None
+        self.found_frames = getattr(self, 'found_frames', 0)+1
+        if self.found_frames < 2:
+            return self.result('Conferindo o corpo encontrado.')
+        from .selected_cycle import CorpsePolicy
+        self.scanned_at = None
+        self.found = CorpsePolicy(p, now, p)
+        self.found_token = p.token
+        self.found_from = self.position(nav)
+        self.found_error, self.found_errors, self.found_moved = p.error_seq, 0, False
+        self.skipped[p.token] = now              # uma tentativa por corpo, dê certo ou não
+        drive = self.nav.stop()
+        return self.go('ESFOLAR ACHADO', now, f'Corpo esfolável do NPC {p.npc_id} achado; indo esfolar.',
+                       drive.action)
+
+    def found_step(self, now, v, p, nav, combat):
+        if combat:
+            self.found = None
+            return self.defend(now, 'Atacado indo esfolar um corpo; defendendo.')
+        if p.flag(64) and now-self.since < .6:
+            return self.result('Parando antes de ir ao corpo.')
+        # O jogo não diz a distância do corpo; quem limita é o caminho andado: longe da rota, desiste.
+        x, y = self.position(nav); fx, fy = getattr(self, 'found_from', (x, y))
+        if ((x-fx)**2+(y-fy)**2)**.5 > FOUND_MAX or now-self.since > 30:
+            self.found = None
+            return self.start_patrol(now, nav, 'Corpo achado longe demais; voltando à rota.', release=True)
+        # 27/12: corpo de outro jogador que ainda tem o saque dele: o jogo recusa ("sem permissão para
+        # saquear") e ninguém além dele pode esfolar. Desiste na hora, sem ficar 15 s apertando.
+        if p.error_seq != self.found_error:
+            self.found_error = p.error_seq
+            self.found_errors += 1
+            if p.error_kind in (4, 5, 6) or self.found_errors >= 2:
+                self.found = None
+                why = {4: 'ainda tem o saque de quem matou', 5: 'não é esfolável',
+                       6: 'Skinning baixo demais'}.get(p.error_kind, 'o jogo recusou a interação')
+                return self.start_patrol(now, nav, f'Corpo achado: {why}; seguindo.', release=True)
+        if p.flag(64) or p.casting or p.flag(256):
+            self.found_moved = True
+        if not self.found_moved and now-self.since > 6:
+            self.found = None
+            return self.start_patrol(now, nav, 'Corpo achado: o personagem não chegou até ele; seguindo.', release=True)
+        d = self.found.step(v, p)
+        if not d.stop:
+            return self.result(f'Corpo achado: {d.reason}', d.action)
+        skinned = self.found.skin_confirmed
+        if skinned:
+            self.skins += 1
+            self.found_skins = getattr(self, 'found_skins', 0)+1
+        self.found = None
+        note = 'Corpo achado esfolado.' if skinned else f'Corpo achado não deu para esfolar ({d.reason})'
+        return self.start_patrol(now, nav, note, release=True)
 
     def check_candidate(self, now, v, p, nav):
         if self.tabbed_at is None or now-self.tabbed_at > 1.2:
@@ -544,19 +649,18 @@ class GrindPolicy:
         return self.to_safe(now, nav, reason, stop_after=True)
 
     def to_vendor(self, now, nav, reason, queue=None):
-        from .navigation import Route
         self.engagement = None
-        pos = self.position(nav)
-        safe = self.point(self.route.safe)
-        temp = Route(waypoints=[self.point(w) for w in self.route.waypoints], safe=safe, loop=self.route.loop)
-        first = [safe] if distance(pos, safe) < 100 else temp.path_to_safe(pos)
         self.queue = list(queue) if queue else self.services()
-        return self.goto_service(now, first, reason)
+        return self.goto_service(now, None, reason, start=self.position(nav))
 
-    def goto_service(self, now, prefix, reason):
+    def goto_service(self, now, prefix, reason, start=None):
         kind = self.queue[0]
         point, path = self.route.service(kind)
-        self.trip = prefix+[self.point(q) for q in path]+[self.point(point)]
+        if start is not None:
+            # 27/12: só pelos caminhos gravados (antes: reto até o ponto seguro se estivesse a menos de 100 m).
+            self.trip = self.network().plan(start, self.point(point))
+        else:
+            self.trip = prefix+[self.point(q) for q in path]+[self.point(point)]
         self.nav.keep_moving = False
         self.nav.set_goal(self.trip[0], now)
         return self.go(SERVICES[kind]['go'], now, f'{reason} Indo ao {SERVICES[kind]["name"]}.')
@@ -611,6 +715,16 @@ class GrindPolicy:
                 st['pressed'] = now
                 return self.result(f'Abrindo a Couraria (tentativa {st["tries"]}).', 'craft')
             return self.result('Aguardando a janela da Couraria.')
+        if st['stage'] == 'form':
+            if p.in_form:
+                return self.craft_done(now, f'{st["note"]} De volta à forma animal.')
+            if now-st['pressed'] < 1.8:
+                return self.result('Voltando à forma animal.')
+            if st['tries'] >= 3:
+                return self.sell_fail(now, 'Não consegui voltar à forma animal depois de fabricar '
+                                           '(o atalho da Couraria deveria lançar a Forma de Felino).')
+            st.update(tries=st['tries']+1, pressed=now)
+            return self.result(f'Voltando à forma animal (tentativa {st["tries"]}).', 'craft')
         if st['stage'] == 'make':
             if nav.craft_seq != st['seq'] and (nav.craft(ns.CRAFTED) or nav.craft(ns.NOTHING_TO_CRAFT)):
                 self.crafts += 1
@@ -621,8 +735,11 @@ class GrindPolicy:
         return self.craft_done(now, 'Estado inválido na fabricação.')
 
     def reform(self, now, p, note):
-        # 14/12: farma em Forma de Felino; o macro de ataque volta à forma sozinho.
-        return self.craft_done(now, note)
+        # 16/12: fabricar tira a forma animal; o atalho da Couraria volta para Felino antes do farm.
+        if not getattr(p, 'soft_api', 0) or p.in_form:      # addon antigo ou já em forma
+            return self.craft_done(now, note)
+        self.sell.update(stage='form', at=now, pressed=now, tries=0, note=note)
+        return self.result(f'{note} Voltando à forma animal.')
 
     def service_finished(self, now, p, kind, note):
         """Fim de um serviço: segue para o próximo da fila ou volta para a rota."""
@@ -630,7 +747,7 @@ class GrindPolicy:
         point, path = self.route.service(kind)
         back = [self.point(q) for q in reversed(path)]+[self.point(self.route.safe)]
         if self.queue:
-            return self.goto_service(now, back, note)
+            return self.goto_service(now, None, note, start=self.point(point))
         if self.ending:
             return self.go(SERVICES[kind]['name'].upper(), now, f'{note} Sessão encerrada aqui. {self.summary()}.',
                            stop=True)
@@ -818,6 +935,9 @@ class GrindPolicy:
         self.after_safe = reason
         self.engagement = None
         decision = self.flee(now, nav, reason+' Voltando ao ponto seguro.')
+        # 27/12: ida tranquila ao ponto seguro: pelos caminhos gravados, nunca reto pela parede.
+        self.flee_path = self.network().plan(self.position(nav), self.point(self.route.safe))
+        self.nav.set_goal(self.flee_path[0], now)
         self.phase = 'VOLTAR AO PONTO SEGURO'
         return Decision(self.phase, decision.reason, decision.action, False)
 

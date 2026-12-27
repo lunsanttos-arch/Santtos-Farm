@@ -532,8 +532,8 @@ class AddonTests(unittest.TestCase):
             event('MAIL_SHOW'); update(); SanTTosFarm_Mail(); assert(sent[2].n==2, sent[2].n)
             event('MAIL_SEND_SUCCESS'); update(); assert(math.floor(navcell(14)/64)%2==1, 'terminou')""")
 
-    def test_craft_macro_leaves_animal_form_and_never_casts_bear_form(self):
-        """14/12: em forma animal a Couraria abre mas não fabrica. Farma de Felino: não volta para urso."""
+    def test_craft_macro_leaves_cat_form_then_casts_cat_form_back(self):
+        """14/12: em forma animal a Couraria abre mas não fabrica. 16/12: volta para Felino, nunca urso."""
         self.lua.run(self.NAV+self.VENDOR+"""
             macros={STFCouro='/cast Couraria'}; form=3
             function InCombatLockdown() return false end
@@ -541,9 +541,10 @@ class AddonTests(unittest.TestCase):
             function GetMacroBody(i) return macros.STFCouro end
             function EditMacro(i,n,icon,body) macros[n]=body end
             function GetShapeshiftForm() return form end
-            function GetSpellInfo(id) if id==2108 then return 'Couraria' elseif id==5487 then return 'Forma de Urso' end end
-            function IsPlayerSpell(id) return id==2108 or id==5487 end
-            function IsSpellKnown(id) return id==5487 end
+            function GetShapeshiftFormInfo(i) return 'icone', true, true, 768 end
+            local names={[2108]='Couraria', [5487]='Forma de Urso', [768]='Forma de Felino'}
+            function GetSpellInfo(id) return names[id] end
+            function IsPlayerSpell(id) return names[id] ~= nil end
             function GetNumTradeSkills() return 1 end
             function GetTradeSkillItemLink() return 'item:2318' end
             crafted=0; function DoTradeSkill(i,n) crafted=n end
@@ -552,8 +553,85 @@ class AddonTests(unittest.TestCase):
             event('TRADE_SKILL_SHOW'); update()
             assert(macros.STFCouro=='/cancelform\\n/run SanTTosFarm_Craft()', macros.STFCouro)
             form=0; SanTTosFarm_Craft(); assert(crafted==1)
+            update(); assert(math.floor(cell(27)/8388608)%2==0, 'forma humana')
             now=now+10; update(); event('TRADE_SKILL_CLOSE'); update()
-            assert(macros.STFCouro=='/cast Couraria', 'nunca vira urso: '..macros.STFCouro)""")
+            assert(macros.STFCouro=='/cast Forma de Felino', 'volta ao gato: '..macros.STFCouro)
+            form=3; update()
+            assert(macros.STFCouro=='/cast Couraria', 'em forma de novo: '..macros.STFCouro)""")
+
+    def test_reports_mana_for_the_mana_potion(self):
+        """27/12: poção de mana. A mana vai no campo do saque automático (bits 8 a 15, % + 1)."""
+        self.lua.run("""
+            mana, ptype = 300, 0
+            function UnitPowerMax(u, t) return t==0 and 1000 or 100 end
+            function UnitPower(u, t) if t==0 then return mana end; return 50 end
+            function UnitPowerType() return ptype end
+            update(); local v=cell(31)
+            assert(math.floor(v/256)==31, 'mana 30% => 31: '..v)
+            mana, ptype = 0, 3; update()
+            assert(math.floor(cell(31)/256)==0, 'em forma sem mana informada: desconhecida')
+            mana = 1000; update(); assert(math.floor(cell(31)/256)==101)""")
+
+    def test_scan_macro_tries_several_names_and_learns_local_mobs(self):
+        """27/12: um toque procura vários nomes; bicho esfolável visto no alvo entra na lista."""
+        self.lua.run("""
+            macros={}; bindings={}
+            function InCombatLockdown() return false end
+            function GetMacroIndexByName(n) return macros[n] and 1 or 0 end
+            function CreateMacro(n,icon,body) macros[n]=body; return 1 end
+            function EditMacro(i,n,icon,body) macros[n]=body end
+            function GetMacroBody(i) return macros.STFCorpo end
+            function GetBindingAction(k) return bindings[k] or '' end
+            function SetBindingMacro(k,n) bindings[k]='MACRO '..n end
+            function SaveBindings() end
+            function GetCurrentBindingSet() return 1 end
+            SanTTosFarmDB={known={}, skinMobs={['Cave Yeti']=100}, yield={[2249]={name='Ferocious Yeti', skins=3}}}
+            event('PLAYER_ENTERING_WORLD'); now=now+9
+            guid='Creature-0-1-2-3-2249-00000000AA'; dead=false
+            local real=UnitName; function UnitName(u) if u=='target' then return 'Ferocious Yeti' end; return real and real(u) end
+            function UnitCanAttack() return true end
+            update()
+            assert(SanTTosFarmDB.skinMobs['Ferocious Yeti'], 'aprendeu o nome visto no alvo')
+            local body=macros.STFCorpo
+            assert(body:find('Ferocious Yeti\\n/cleartarget %[nodead%]') and body:find('Cave Yeti\\n/cleartarget %[nodead%]'), body)
+            assert(body:find('^/targetexact [^%[]') and body:find('\\n/targetexact %[noexists%] '), body)
+            assert(body:sub(-25)=='/run SanTTosFarm_Corpse()', body)
+            for i=1,12 do SanTTosFarmDB.skinMobs['Bicho Comprido Numero '..i]=200+i end
+            now=now+1; update(); assert(#macros.STFCorpo<=255, #macros.STFCorpo)""")
+
+    def test_player_health_goes_in_the_click_to_move_field(self):
+        """27/12: vida do personagem (% + 1) nos bits 8-15 do campo do clique para mover."""
+        self.lua.run("""
+            function UnitHealth(u) if u=='player' then return 570 end end
+            function UnitHealthMax(u) if u=='player' then return 1000 end end
+            update(); local v=cell(30); assert(math.floor(v/256)%256==58, 'vida '..v)
+            function UnitHealth(u) return nil end
+            update(); assert(math.floor(cell(30)/256)%256==0)""")
+
+    def test_scan_macro_looks_for_corpses_of_already_skinned_mobs(self):
+        """27/12: esfolar corpos que outros jogadores mataram: o STFCorpo procura pelos nomes já esfolados."""
+        self.lua.run("""
+            macros={}; bindings={}
+            function InCombatLockdown() return false end
+            function GetMacroIndexByName(n) return macros[n] and 1 or 0 end
+            function CreateMacro(n,icon,body) macros[n]=body; return 1 end
+            function EditMacro(i,n,icon,body) macros[n]=body end
+            function GetMacroBody(i) return macros.STFCorpo end
+            function GetBindingAction(k) return bindings[k] or '' end
+            function SetBindingMacro(k,n) bindings[k]='MACRO '..n end
+            function SaveBindings() end
+            function GetCurrentBindingSet() return 1 end
+            local old=GetBindingKey
+            function GetBindingKey(a) for k,v in pairs(bindings) do if v==a then return k end end; return old(a) end
+            event('PLAYER_ENTERING_WORLD'); now=now+9; update()
+            assert(macros.STFCorpo==nil, 'sem nomes conhecidos: não cria')
+            guid='Creature-0-1-2-3-3122-00000000AA'; dead=true
+            local real=UnitName; function UnitName(u) if u=='target' then return 'Javali' end; return real and real(u) end
+            castGUID='s1'; event('UNIT_SPELLCAST_START','player','s1',8613); event('UNIT_SPELLCAST_SUCCEEDED','player','s1',8613)
+            now=now+1; update()
+            assert(macros.STFCorpo=='/targetexact Javali\\n/cleartarget [nodead]\\n/run SanTTosFarm_Corpse()', tostring(macros.STFCorpo))
+            assert(SanTTosFarmDB.skinMobs.Javali)
+            local v=cell(31); assert(math.floor(v/131072)%2==1, 'pronto para procurar '..v)""")
 
     def test_mail_command_tolerates_case_and_extra_spaces(self):
         self.lua.run(self.NAV+self.VENDOR+self.MAILSTUB+"""
@@ -659,12 +737,12 @@ class AddonTests(unittest.TestCase):
             fighting=false; guid=nil
             now=now+1; update()
             update()
-            assert(macros.STFCorpo=='/targetexact Rapinante\\n/run SanTTosFarm_Corpse()', macros.STFCorpo)
+            assert(macros.STFCorpo=='/targetexact Rapinante\\n/cleartarget [nodead]\\n/run SanTTosFarm_Corpse()', macros.STFCorpo)
             assert(bindings.F6=='MACRO STFCorpo', 'tecla livre')
             local v=cell(27); assert(v%256==71 and math.floor(v/256)%256==117 and math.floor(v/65536)%16==3, v)
             guid='Creature-0-1-2-3-9999-00000000D4'; dead=true   -- o nome trouxe um corpo que não é nosso
             SanTTosFarm_Corpse(); update()
-            assert(macros.STFCorpo=='/targetexact Pantera\\n/run SanTTosFarm_Corpse()', macros.STFCorpo)
+            assert(macros.STFCorpo=='/targetexact Pantera\\n/cleartarget [nodead]\\n/run SanTTosFarm_Corpse()', macros.STFCorpo)
             guid=b; SanTTosFarm_Corpse(); update()
             assert(macros.STFCorpo:find('Pantera'), 'corpo pendente: mantém o nome')
             C_TooltipInfo={GetUnit=function() return {lines={{leftText='Pantera'}}} end}

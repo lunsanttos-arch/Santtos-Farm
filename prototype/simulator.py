@@ -72,6 +72,10 @@ class SimConfig:
     focus_keys: bool = True
     last_key: bool = True
     corpse_key: bool = False     # addon 0.7.20: macro STFCorpo (/targetexact nome do corpo pendente)
+    mana: float = None            # addon 0.7.31: mana do Druida (0 a 1); None = não informada
+    hide_health: bool = False     # a barra de vida na tela fica ilegível (brilho de combate, algo por cima)
+    addon_health: bool = False    # addon 0.7.33: informa a vida do personagem na faixa
+    corpse_scan: bool = False     # addon 0.7.32: STFCorpo procura corpos pelo nome (com /cleartarget [nodead])
     auto_attack_dps: float = 0.4
     macro_damage: float = 1.0
     player_speed: float = 7.0
@@ -101,7 +105,7 @@ class SimConfig:
     bank_full: bool = False
     sells_nothing: bool = False   # o addon não consegue vender (cliente sem a API)
     craft_api: bool = False       # addon 0.7.12 com Couraria e /stf couro feito
-    form_api: bool = False        # addon 0.7.27: sai da forma animal para fabricar
+    form_api: bool = False        # addon 0.7.30: sai da forma animal para fabricar e volta a ela
     mail_api: bool = False        # addon 0.7.13 com /stf correio Nome feito
     mail_error: bool = False      # nome errado: o envio falha
     soft_api: bool = False        # addon 0.7.24: informa o destaque da Tecla de interação
@@ -256,6 +260,9 @@ class World:
                     return
                 self.error(7)
                 return
+            if not t.alive and t.tapped and not t.looted:
+                self.error(4)             # "Você não tem permissão para saquear esse corpo."
+                return
             self.follow = t.token
             if t.alive and not t.friendly:
                 self.auto_attack = True
@@ -270,7 +277,9 @@ class World:
                 else:
                     self.mail_send_at = self.now+.5
         elif action == 'craft' and self.cfg.craft_api:
-            if not self.craft_open:
+            if self.cfg.form_api and not self.in_form and self.crafted:
+                self.in_form = True               # macro "/cast Forma de Felino"
+            elif not self.craft_open:
                 self.craft_open, self.crafted = True, False
             elif self.craft_at is None:
                 if self.cfg.form_api:
@@ -339,6 +348,8 @@ class World:
         if same:
             self.set_target(min(same, key=lambda m: (self.dist(self.pos, m.pos), m.token)).token)
         t = self.mob(self.target)
+        if self.cfg.corpse_scan and t and t.alive:
+            self.target = 0               # /cleartarget [nodead]
         if not (t and t in self.pending_corpses()):
             self.corpse_turn += 1         # /run SanTTosFarm_Corpse(): tenta o próximo nome
 
@@ -638,6 +649,10 @@ class World:
             corpse_pending=min(15, len(self.pending_corpses())) if self.cfg.corpse_key else 0,
             focus_set_vk=72 if self.cfg.focus_keys else 0, focus_get_vk=74 if self.cfg.focus_keys else 0,
             skill=1, click_to_move=1, auto_loot=1, attack_spell=0, session=1,
+            mana=0 if self.cfg.mana is None else int(round(self.cfg.mana*100))+1,
+            corpse_scan=int(self.cfg.corpse_scan),
+            health=int(round(max(0.0, self.hp)*100))+1 if self.cfg.addon_health else 0,
+            corpse_near=int(bool(t and self.dist(self.pos, t.pos) <= 28)),
             loot_open_seq=self.loot_open_seq)
 
     def nav_packet(self):
@@ -689,6 +704,10 @@ class World:
         t = self.mob(self.target)
         alive = t is not None and t.alive
         visible = alive and not t.tapped and not t.visual_blocked and not t.friendly
+        if self.cfg.hide_health:
+            return Observation(self.now, None, 0.0, (t.hp/t.max_hp) if alive else None,
+                               visible, False, self.combat, valid=False, errors=('Vida não reconhecida.',),
+                               target_reaction='red' if alive else 'unknown')
         return Observation(self.now, self.hp, 0.0, (t.hp/t.max_hp) if alive else None,
                            visible, False, self.combat, target_reaction='red' if alive else 'unknown')
 

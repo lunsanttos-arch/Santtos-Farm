@@ -53,6 +53,10 @@ class Packet:
     soft_mail: int = 0          # o destaque tem nome de caixa de correio
     soft_api: int = 0           # o addon informa o destaque (0.7.24+)
     in_form: int = 0            # 0.7.27: em forma animal (só informativo)
+    mana: int = 0               # 0.7.31: mana em % + 1 (0 = o addon não informou)
+    corpse_near: int = 0        # reservado (o jogo bloqueia medir distância do alvo)
+    corpse_scan: int = 0        # 0.7.32: o macro STFCorpo sabe procurar corpos pelo nome
+    health: int = 0             # 0.7.33: vida do personagem em % + 1 (0 = o addon não informou)
     protocol: int = field(default=1, compare=False)
     strip_box: tuple = field(default=(), compare=False)
 
@@ -61,6 +65,14 @@ class Packet:
 
     def cap(self, bits):
         return self.caps & bits == bits
+
+    @property
+    def health_pct(self):
+        return None if not self.health else min(self.health-1, 100)/100
+
+    @property
+    def mana_pct(self):
+        return None if not self.mana else min(self.mana-1, 100)/100
 
 
 def _make_packet(values, box):
@@ -72,13 +84,20 @@ def _make_packet(values, box):
     last = fields['last_vk']
     fields.update(last_vk=last & 255, corpse_vk=(last >> 8) & 255, corpse_pending=(last >> 16) & 15,
                   soft_interact=(last >> 20) & 1, soft_mail=(last >> 21) & 1, soft_api=(last >> 22) & 1, in_form=(last >> 23) & 1)
+    # 0.7.31: o campo do saque automático também leva a mana (% + 1) nos bits 8 a 15.
+    loot = fields['auto_loot']
+    fields.update(auto_loot=loot & 255, mana=(loot >> 8) & 255, corpse_near=(loot >> 16) & 1,
+                  corpse_scan=(loot >> 17) & 1)
+    # 0.7.33: o campo do clique para mover também leva a vida do personagem (% + 1) nos bits 8 a 15.
+    ctm = fields['click_to_move']
+    fields.update(click_to_move=ctm & 255, health=(ctm >> 8) & 255)
     packet = Packet(**fields, protocol=values[1], strip_box=tuple(box))
     for name in ('heartbeat','loot_seq','bag_seq','cast_seq','skin_seq','error_seq','loot_open_seq'):
         if not 0 <= getattr(packet,name) <= 65535:
             raise ValueError('Contador inválido na faixa. Nenhum comando liberado.')
     if (packet.flags>(16383 if packet.cap(512) else 1023) or packet.caps>2047 or packet.range_state>2 or packet.reaction>8
             or packet.known_skin>1 or packet.casting>1 or packet.click_to_move>1 or packet.auto_loot>1
-            or packet.error_kind>7 or packet.corpse_pending>15 or packet.target_level>255 or packet.player_level>255):
+            or packet.mana>101 or packet.health>101 or packet.error_kind>7 or packet.corpse_pending>15 or packet.target_level>255 or packet.player_level>255):
         raise ValueError('Estado inválido na faixa. Nenhum comando liberado.')
     return packet
 
