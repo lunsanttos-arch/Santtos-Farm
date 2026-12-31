@@ -75,6 +75,7 @@ class SimConfig:
     mana: float = None            # addon 0.7.31: mana do Druida (0 a 1); None = não informada
     hide_health: bool = False     # a barra de vida na tela fica ilegível (brilho de combate, algo por cima)
     addon_health: bool = False    # addon 0.7.33: informa a vida do personagem na faixa
+    walls: tuple = ()             # 31/12: paredes ((x1, y1), (x2, y2)): andar com W não atravessa (caverna)
     soft_corpse: bool = False     # addon 0.7.36: Tecla de interação destaca corpo morto a até ~5 m
     name_scan: bool = True        # /targetexact pelo nome acha o corpo (False: sempre acha um vivo antes)
     corpse_scan: bool = False     # addon 0.7.32: STFCorpo procura corpos pelo nome (com /cleartarget [nodead])
@@ -182,6 +183,15 @@ class World:
     def mob(self, token):
         m = self.mobs.get(token)
         return None if m is None or m.despawned else m
+
+    @staticmethod
+    def crosses(a, b, wall):
+        (x1, y1), (x2, y2) = wall
+        def side(px, py, qx, qy, rx, ry):
+            return (qx-px)*(ry-py)-(qy-py)*(rx-px)
+        d1 = side(x1, y1, x2, y2, *a); d2 = side(x1, y1, x2, y2, *b)
+        d3 = side(a[0], a[1], b[0], b[1], x1, y1); d4 = side(a[0], a[1], b[0], b[1], x2, y2)
+        return d1*d2 < 0 and d3*d4 < 0
 
     def dist(self, a, b):
         return math.hypot(a[0]-b[0], a[1]-b[1])
@@ -445,9 +455,13 @@ class World:
         self.moving = False
         if self.forward and self.casting_until is None:
             step = self.cfg.player_speed*dt
-            self.pos = (self.pos[0]+math.cos(self.facing)*step, self.pos[1]+math.sin(self.facing)*step)
-            self.moving = True
-            self.distance_walked += step
+            new = (self.pos[0]+math.cos(self.facing)*step, self.pos[1]+math.sin(self.facing)*step)
+            if any(self.crosses(self.pos, new, w) for w in self.cfg.walls):
+                self.wall_hits = getattr(self, 'wall_hits', 0)+1     # bateu na parede: fica parado
+            else:
+                self.pos = new
+                self.moving = True
+                self.distance_walked += step
         # Click to Move segue a posição atual do alvo seguido
         f = self.mob(self.follow)
         if f is not None and self.casting_until is None:

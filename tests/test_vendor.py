@@ -34,7 +34,8 @@ def play(world_mobs, cfg=None, r=None, limit=400, **kw):
     cfg = cfg or SimConfig(tab_cone=1.2, vendor_api=True, free_bags=3, junk_per_loot=1)
     w = World(world_mobs+[Mob(900, npc_id=3934, pos=VENDOR_AT, friendly=True, level=30, reaction=5)], cfg, target=0)
     policy = GrindPolicy(r or vendor_route(), GrindSettings(survival=SurvivalSettings(food_key='8'), **{'sell_below': 1, **kw}))
-    return run(policy, w, limit=limit), policy, w
+    from prototype.transitions import TransitionRecorder
+    return run(policy, w, limit=limit, recorder=TransitionRecorder(keep=5000)), policy, w
 
 
 def reasons(result):

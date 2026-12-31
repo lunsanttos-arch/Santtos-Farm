@@ -1,3 +1,12 @@
+SanTTos Farm 0.12.2 - NAO SE PERDE MAIS NA CAVERNA
+
+Na caverna, depois de uma luta (ou da calibracao no comeco), ele ia em linha reta
+ate o ponto da rota mais perto - e esse ponto muitas vezes ficava do outro lado da
+parede. Agora ele guarda por onde andou desde que saiu da rota e volta pelo mesmo
+caminho ate o ponto onde saiu, e segue a rota dali.
+Se ficar preso indo para um ponto, ele volta ao ponto anterior (por onde ja passou)
+e tenta de novo; so pula o ponto se ficar preso nele de novo.
+
 SanTTos Farm 0.12.1 / addon 0.7.36 - CORPO NO CHAO AO LADO DA ROTA
 
 Na patrulha a Tecla de interacao fica ligada so para o jogo destacar o corpo

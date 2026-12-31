@@ -193,6 +193,7 @@ class GrindPolicy:
         if (self.route.map_id and nav.map_id and nav.map_id != self.route.map_id
                 and self.phase not in TRIP_PHASES+SERVICE_PHASES):
             return self.result('Você está em outro mapa. A rota foi gravada em outro lugar.', stop=True)
+        self.track_trail(nav)
         combat = p.flag(32) if p.cap(128) else v.combat
         s = self.s.survival
 
@@ -335,12 +336,76 @@ class GrindPolicy:
         _, kind, i, pts = best
         return kind, pts[i::-1]+[self.point(self.route.safe)]
 
+    # ------------------------------------------------------------ trilha (31/12)
+    # Na caverna, o ponto da rota mais perto em linha reta ficava do outro lado da parede: depois de
+    # uma luta (ou da calibração) ele ia reto até lá e ficava preso. Agora ele guarda por onde andou
+    # desde que saiu da rota e volta pelo mesmo caminho até o ponto onde saiu.
+    TRAIL_STEP = 2.0
+
+    def track_trail(self, nav):
+        raw = (float(nav.x), float(nav.y))
+        if self.phase in TRIP_PHASES[:3]+SERVICE_PHASES:
+            self.trail, self.trail_anchor, self.return_left = [], None, []   # viagem de serviço: caminho próprio
+            return
+        if self.phase == 'VOLTAR PARA A ROTA':
+            if getattr(self, 'resume_index', None) is not None:
+                self.return_left = list(self.trip)
+            return
+        if self.phase == 'PATRULHA':
+            self.trail_anchor, self.trail, self.return_left = (raw, self.index), [], []
+            return
+        if getattr(self, 'trail_anchor', None) is None:
+            if getattr(self, 'trail', None):
+                return
+            self.trail_anchor = (raw, None)      # ponto da rota escolhido na volta (eixos já calibrados)
+            self.trail = []
+        trail = self.trail
+        if not trail or distance(trail[-1], raw) >= self.TRAIL_STEP:
+            trail.append(raw)
+            del trail[:-400]
+
+    def way_back(self, pos):
+        """Caminho de volta: a trilha ao contrário (já testada: ele acabou de andar por ali)."""
+        anchor = getattr(self, 'trail_anchor', None)
+        if not anchor:
+            return None, None
+        raws = list(reversed(getattr(self, 'trail', None) or []))
+        path = [self.point(r) for r in raws]+list(getattr(self, 'return_left', None) or [])+[self.point(anchor[0])]
+        index = anchor[1]
+        if index is None:
+            # Começo da sessão: só vale se ele começou perto da rota (longe dela, segue os caminhos gravados).
+            points = [self.point(w) for w in self.route.waypoints]
+            index = min(range(len(points)), key=lambda i: distance(path[-1], points[i]))
+            if distance(path[-1], points[index]) > WAY_BACK_FAR:
+                return None, None
+        out = []
+        for q in path:
+            if distance(q, pos) < 3.0 and not out:
+                continue                     # pontos colados no personagem
+            if out and distance(q, out[-1]) < 3.0 and q != path[-1]:
+                continue
+            out.append(q)
+        return out, index
+
     def start_patrol(self, now, nav, reason, release=False):
         if self.errand:
             return self.run_errand(now, nav, reason)
         self.nav.keep_moving = False
         pos = self.position(nav)
         points = [self.point(w) for w in self.route.waypoints]
+        resume = getattr(self, 'resume_index', None)
+        if resume is not None and 0 <= resume < len(points):
+            self.resume_index = None
+            return self.patrol_from(now, resume, reason, release)
+        back, index = self.way_back(pos)
+        self.trail, self.trail_anchor, self.return_left = [], None, []
+        if back is not None:
+            if back and distance(pos, back[-1]) > 4.0:
+                self.trip, self.resume_index = back, index
+                self.nav.set_goal(self.trip[0], now)
+                action = self.nav.stop().action if release and self.nav.forward else None
+                return self.go('VOLTAR PARA A ROTA', now, f'{reason} Voltando pelo mesmo caminho até a rota.', action)
+            return self.patrol_from(now, index, reason, release)
         nearest = min(range(len(points)), key=lambda i: distance(pos, points[i]))
         if distance(pos, points[nearest]) > WAY_BACK_FAR:
             back = self.network().plan(pos, points[nearest])
@@ -350,13 +415,35 @@ class GrindPolicy:
                 action = self.nav.stop().action if release and self.nav.forward else None
                 return self.go('VOLTAR PARA A ROTA', now,
                                f'{reason} Longe da rota; voltando pelos caminhos gravados.', action)
-        self.index = nearest
-        self.nav.set_goal(points[nearest], now)
+        return self.patrol_from(now, nearest, reason, release)
+
+    def patrol_from(self, now, index, reason, release=False):
+        self.index = index
+        self.nav.set_goal(self.point(self.route.waypoints[index]), now)
         self.next_tab = now+self.s.tab_every
         action = None
         if release and self.nav.forward:
             action = self.nav.stop().action
-        return self.go('PATRULHA', now, f'{reason} Patrulhando a partir do ponto {nearest+1}.', action)
+        return self.go('PATRULHA', now, f'{reason} Patrulhando a partir do ponto {index+1}.', action)
+
+    def backtrack(self, now):
+        """31/12: preso a caminho de um ponto: volta ao ponto de onde veio (ele passou por lá) e tenta de
+        novo; só pula o ponto se ficar preso nele de novo logo em seguida."""
+        hits = self.__dict__.setdefault('stuck_hits', {})
+        last = hits.get(self.index)
+        hits[self.index] = now
+        if last is not None and now-last < 90:
+            return False
+        n = len(self.route.waypoints)
+        if self.route.loop:
+            prev = (self.index-1) % n
+        else:
+            prev = self.index-self.direction
+            if not 0 <= prev < n:
+                return False
+        self.index = prev
+        self.nav.set_goal(self.point(self.route.waypoints[prev]), now)
+        return True
 
     def advance_waypoint(self, now):
         n = len(self.route.waypoints)
@@ -382,6 +469,8 @@ class GrindPolicy:
             self.found_frames = 0
             return self.result('Procurando corpos esfoláveis por perto.', 'corpse')
         drive = self.nav.step(now, self.position(nav), nav.facing)
+        if drive.status == 'stuck' and self.backtrack(now):
+            return self.result('Preso neste trecho; voltando ao ponto anterior para tentar de novo.', drive.action)
         if drive.status in ('arrived', 'stuck'):
             self.advance_waypoint(now)
             if drive.action:
