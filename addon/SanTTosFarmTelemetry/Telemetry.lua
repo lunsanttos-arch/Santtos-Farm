@@ -641,6 +641,46 @@ local function setupService(kind)
     vendorDB().vendor[kind..'Name'] = name
     print('SanTTos: '..label..' "'..name..'" salvo. Atalho '..key..' seleciona o '..label..'.')
 end
+-- 31/12: vendedor com conversa (ex.: Ott, em Brill) abre a janela de fala com "I would like to
+-- buy from you" em vez da loja, e o app ficava parado ali. Com o vendedor (ou banqueiro) salvo no
+-- /stf, o addon escolhe sozinho a opção de comprar (ou do banco).
+local GOSSIP_ICONS = {vendor={[132060]=true}, banker={[132050]=true}}
+local GOSSIP_WORDS = {vendor={'buy', 'browse', 'goods', 'compr', 'mercador', 'vend'},
+    banker={'bank', 'deposit', 'banco', 'cofre'}}
+local function gossipMatch(want, icon, label, kind)
+    if kind == want or GOSSIP_ICONS[want][tonumber(icon) or -1] then return true end
+    label = string.lower(text(label) or '')
+    for _, word in ipairs(GOSSIP_WORDS[want]) do
+        if label:find(word, 1, true) then return true end
+    end
+    return false
+end
+local function gossipService()
+    local npc = text(call(UnitName, 'npc')) or text(call(UnitName, 'target'))
+    local saved = vendorDB().vendor
+    local want
+    if npc and npc == saved.vendorName then want = 'vendor'
+    elseif npc and npc == saved.bankName then want = 'banker' end
+    if not want then return end
+    if C_GossipInfo and C_GossipInfo.GetOptions then
+        local options = call(C_GossipInfo.GetOptions)
+        if type(options) ~= 'table' then return end
+        for _, option in ipairs(options) do
+            if type(option) == 'table' and gossipMatch(want, option.icon, option.name, option.type) then
+                act('SelectOption', C_GossipInfo.SelectOption, option.gossipOptionID or option.orderIndex)
+                return
+            end
+        end
+    elseif GetGossipOptions and SelectGossipOption then
+        local list = {call(GetGossipOptions)}
+        for i = 1, #list, 2 do
+            if gossipMatch(want, nil, list[i], list[i+1]) then
+                act('SelectGossipOption', SelectGossipOption, (i+1)/2)
+                return
+            end
+        end
+    end
+end
 local LISTS = {vender={'sellList', 'keepList', ' será vendido.'}, naovender={'keepList', 'sellList', ' não será vendido.'},
     guardar={'bankList', nil, ' irá para o banco.'}, naoguardar={nil, 'bankList', ' não irá para o banco.'}}
 local SWITCHES = {brancos='whites', venda='auto', consertar='repair', amplo='wide', verdes='greens'}
@@ -1508,6 +1548,7 @@ frame:SetScript('OnEvent', function(self, event, ...)
     elseif event == 'LOOT_CLOSED' then state.lootOpen=false; state.loot=nextCount(state.loot)
     elseif event == 'BAG_UPDATE_DELAYED' then state.bag=nextCount(state.bag)
     elseif event == 'MERCHANT_SHOW' then vendorOpened()
+    elseif event == 'GOSSIP_SHOW' then pcall(gossipService)
     elseif event == 'BANKFRAME_OPENED' then bankOpened()
     elseif event == 'BANKFRAME_CLOSED' then bank.open=false; bank.working=false
     elseif event == 'MERCHANT_CLOSED' then vendor.open=false; vendor.selling=false
@@ -1579,6 +1620,7 @@ for _, event in ipairs({'ADDON_LOADED','UI_SCALE_CHANGED','DISPLAY_SIZE_CHANGED'
     'PLAYER_REGEN_DISABLED','PLAYER_REGEN_ENABLED','PLAYER_STARTED_MOVING','PLAYER_STOPPED_MOVING',
     'PLAYER_ENTERING_WORLD','PLAYER_LEAVING_WORLD',
     'BAG_UPDATE_DELAYED','UI_ERROR_MESSAGE','MERCHANT_SHOW','MERCHANT_CLOSED','BANKFRAME_OPENED','BANKFRAME_CLOSED',
+    'GOSSIP_SHOW',
     'TRADE_SKILL_SHOW','TRADE_SKILL_CLOSE','UNIT_SPELLCAST_SUCCEEDED',
     'MAIL_SHOW','MAIL_CLOSED','MAIL_SEND_SUCCESS','MAIL_FAILED','PLAYER_MONEY',
     'ADDON_ACTION_BLOCKED','ADDON_ACTION_FORBIDDEN','UNIT_SPELLCAST_START','UNIT_SPELLCAST_STOP',
@@ -1701,6 +1743,6 @@ SlashCmdList.SANTTOSFARM=function(message)
     if vendorCommand(message) then return end
     if message == 'off' then frame:Hide(); return end
     if message == 'on' then frame:Show(); return end
-    print('SanTTos 0.7.36: comando não reconhecido ('..message..'). Use: /stf correio Nome Sobrenome | /stf couro | /stf diagnostico | /stf vendedor | /stf banco (com o NPC no alvo) | /stf vender, naovender, guardar, '
+    print('SanTTos 0.7.37: comando não reconhecido ('..message..'). Use: /stf correio Nome Sobrenome | /stf couro | /stf diagnostico | /stf vendedor | /stf banco (com o NPC no alvo) | /stf vender, naovender, guardar, '
         ..'naoguardar [item] | /stf lista | /stf amplo, brancos, verdes, consertar on|off | /stf on | /stf off')
 end

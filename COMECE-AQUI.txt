@@ -1,3 +1,10 @@
+SanTTos Farm 0.12.3 / addon 0.7.37 - VENDEDOR COM CONVERSA
+
+Alguns vendedores (ex.: Ott, em Brill) abrem primeiro a janela de conversa com
+"I would like to buy from you" em vez da loja, e ele ficava parado ali. Agora o
+addon escolhe sozinho a opcao de comprar (ou a do banco, no banqueiro), mas so
+com o vendedor/banqueiro que voce salvou. Atualize o addon na aba Addon e de /reload.
+
 SanTTos Farm 0.12.2 - NAO SE PERDE MAIS NA CAVERNA
 
 Na caverna, depois de uma luta (ou da calibracao no comeco), ele ia em linha reta

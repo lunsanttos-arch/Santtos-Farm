@@ -632,6 +632,23 @@ class AddonTests(unittest.TestCase):
             dead=true; update()
             assert(cvars.SoftTargetInteract=='3', 'alvo morto não atrapalha')""")
 
+    def test_vendor_with_talk_window_opens_the_shop(self):
+        """31/12: Ott (Brill) abre a conversa antes da loja; o addon escolhe "I would like to buy from you"."""
+        self.lua.run("""
+            picked=nil
+            SanTTosFarmDB={known={}, vendor={vendorName='Ott', bankName='Banqueiro'}}
+            npcName='Ott'
+            local real=UnitName; function UnitName(u) if u=='npc' then return npcName end; return real and real(u) end
+            C_GossipInfo={GetOptions=function() return {
+                {gossipOptionID=11, name='Tell me about the Forsaken.', icon=132053},
+                {gossipOptionID=22, name='I would like to buy from you.', icon=132060}} end,
+                SelectOption=function(id) picked=id end}
+            event('GOSSIP_SHOW'); assert(picked==22, 'opção de comprar: '..tostring(picked))
+            picked=nil; npcName='Outro NPC'; event('GOSSIP_SHOW'); assert(picked==nil, 'NPC qualquer: não mexe')
+            npcName='Banqueiro'
+            C_GossipInfo.GetOptions=function() return {{gossipOptionID=5, name='I would like to check my deposit box.', icon=0}} end
+            event('GOSSIP_SHOW'); assert(picked==5, 'banco: '..tostring(picked))""")
+
     def test_player_health_goes_in_the_click_to_move_field(self):
         """27/12: vida do personagem (% + 1) nos bits 8-15 do campo do clique para mover."""
         self.lua.run("""
