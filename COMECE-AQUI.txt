@@ -1,3 +1,8 @@
+SanTTos Farm 0.12.4 - PROCURA CORPOS MAIS VEZES
+
+A procura de corpos no chao agora acontece a cada 8 jardas andadas na patrulha
+(antes 15).
+
 SanTTos Farm 0.12.3 / addon 0.7.37 - VENDEDOR COM CONVERSA
 
 Alguns vendedores (ex.: Ott, em Brill) abrem primeiro a janela de conversa com

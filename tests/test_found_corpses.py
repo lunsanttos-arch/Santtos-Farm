@@ -44,13 +44,13 @@ class FoundCorpseTests(unittest.TestCase):
         run(policy(), w, limit=120)
         self.assertFalse(w.mobs[50].skinned)
 
-    def test_scans_every_15_yards_walked(self):
+    def test_scans_every_8_yards_walked(self):
         from prototype.grind import SCAN_YARDS
         w = World([Mob(9, pos=(300.0, 300.0))], SimConfig(**self.cfg))
         r = run(policy(), w, limit=200)
         scans = [t for t in r.transitions if t['motivo'].startswith('Procurando corpos')]
         self.assertGreater(len(scans), 2)
-        self.assertEqual(SCAN_YARDS, 15.0)
+        self.assertEqual(SCAN_YARDS, 8.0)
 
     def test_option_off_does_not_scan(self):
         w = World([other_players_corpse(50, (12.0, 4.0))], SimConfig(**self.cfg))
