@@ -75,6 +75,8 @@ class SimConfig:
     mana: float = None            # addon 0.7.31: mana do Druida (0 a 1); None = não informada
     hide_health: bool = False     # a barra de vida na tela fica ilegível (brilho de combate, algo por cima)
     addon_health: bool = False    # addon 0.7.33: informa a vida do personagem na faixa
+    soft_corpse: bool = False     # addon 0.7.36: Tecla de interação destaca corpo morto a até ~5 m
+    name_scan: bool = True        # /targetexact pelo nome acha o corpo (False: sempre acha um vivo antes)
     corpse_scan: bool = False     # addon 0.7.32: STFCorpo procura corpos pelo nome (com /cleartarget [nodead])
     auto_attack_dps: float = 0.4
     macro_damage: float = 1.0
@@ -337,7 +339,24 @@ class World:
         return [m for m in self.mobs.values() if not m.alive and not m.despawned and not m.friendly
                 and not (m.looted and (m.skinned or not m.skinnable))]
 
+    SOFT_RANGE = 5.0
+
+    def soft_corpse(self):
+        """Corpo morto que a Tecla de interação destaca (perto); ela fica ligada só na patrulha:
+        fora de combate e sem alvo vivo selecionado."""
+        t = self.mob(self.target)
+        if not (self.cfg.soft_corpse and self.cfg.corpse_scan) or (t and t.alive) or self.combat:
+            return None
+        near = [m for m in self.pending_corpses() if self.dist(self.pos, m.pos) <= self.SOFT_RANGE]
+        return min(near, key=lambda m: self.dist(self.pos, m.pos)) if near else None
+
     def corpse_macro(self):
+        soft = self.soft_corpse()
+        if soft:                          # /target [@softinteract,dead] softinteract
+            self.set_target(soft.token)
+            return
+        if self.cfg.corpse_scan and not self.cfg.name_scan:
+            return
         names = sorted({m.npc_id for m in self.pending_corpses()})
         if not names:
             return
@@ -652,7 +671,7 @@ class World:
             mana=0 if self.cfg.mana is None else int(round(self.cfg.mana*100))+1,
             corpse_scan=int(self.cfg.corpse_scan),
             health=int(round(max(0.0, self.hp)*100))+1 if self.cfg.addon_health else 0,
-            corpse_near=int(bool(t and self.dist(self.pos, t.pos) <= 28)),
+            corpse_near=int(self.soft_corpse() is not None),
             loot_open_seq=self.loot_open_seq)
 
     def nav_packet(self):

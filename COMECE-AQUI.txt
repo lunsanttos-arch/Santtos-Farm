@@ -1,3 +1,12 @@
+SanTTos Farm 0.12.1 / addon 0.7.36 - CORPO NO CHAO AO LADO DA ROTA
+
+Na patrulha a Tecla de interacao fica ligada so para o jogo destacar o corpo
+morto que estiver ao lado do personagem. Destacou: ele seleciona esse corpo na
+hora e esfola (antes so procurava pelo nome, e o nome pegava um bicho vivo antes).
+Com alvo vivo ou em combate ela desliga sozinha, para o F nunca pegar cadaver no
+lugar do bicho. Mensagens como "Not enough energy" nao fazem mais ele desistir
+de um corpo. Atualize o addon na aba Addon e de /reload no WoW.
+
 SanTTos Farm 0.12.0 - AVISO DE VERSAO NOVA (GITHUB)
 
 O app agora confere no GitHub (lunsanttos-arch/Santtos-Farm) se existe versao

@@ -31,6 +31,19 @@ class FoundCorpseTests(unittest.TestCase):
         self.assertTrue(scans)
         self.assertFalse(any('Corpo esfolável' in t['motivo'] for t in r.transitions))
 
+    def test_skins_a_corpse_on_the_path_found_by_the_interact_highlight(self):
+        """31/12: o nome sempre acha um bicho vivo antes; o destaque da Tecla de interação acha o corpo."""
+        corpse = other_players_corpse(50, (45.0, 1.0))           # bem no caminho da rota
+        w = World([corpse], SimConfig(**self.cfg, soft_corpse=True, name_scan=False))
+        r = run(policy(), w, limit=120)
+        self.assertTrue(w.mobs[50].skinned, [t['motivo'] for t in r.transitions][-12:])
+
+    def test_without_the_highlight_the_name_search_alone_misses_it(self):
+        corpse = other_players_corpse(50, (45.0, 1.0))
+        w = World([corpse], SimConfig(**self.cfg, name_scan=False))
+        run(policy(), w, limit=120)
+        self.assertFalse(w.mobs[50].skinned)
+
     def test_scans_every_15_yards_walked(self):
         from prototype.grind import SCAN_YARDS
         w = World([Mob(9, pos=(300.0, 300.0))], SimConfig(**self.cfg))

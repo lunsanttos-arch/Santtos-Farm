@@ -594,10 +594,43 @@ class AddonTests(unittest.TestCase):
             assert(SanTTosFarmDB.skinMobs['Ferocious Yeti'], 'aprendeu o nome visto no alvo')
             local body=macros.STFCorpo
             assert(body:find('Ferocious Yeti\\n/cleartarget %[nodead%]') and body:find('Cave Yeti\\n/cleartarget %[nodead%]'), body)
-            assert(body:find('^/targetexact [^%[]') and body:find('\\n/targetexact %[noexists%] '), body)
+            assert(body:find('^/cleartarget %[dead%]\\n/target %[@softinteract,dead%] softinteract\\n/targetexact %[noexists%] '), body)
             assert(body:sub(-25)=='/run SanTTosFarm_Corpse()', body)
             for i=1,12 do SanTTosFarmDB.skinMobs['Bicho Comprido Numero '..i]=200+i end
             now=now+1; update(); assert(#macros.STFCorpo<=255, #macros.STFCorpo)""")
+
+    def test_interact_key_highlights_corpses_only_while_patrolling(self):
+        """31/12: Tecla de interação ligada na patrulha para achar o corpo ao lado; desliga com alvo vivo."""
+        self.lua.run("""
+            macros={}; bindings={}; cvars={SoftTargetInteract='0'}
+            function InCombatLockdown() return false end
+            function GetMacroIndexByName(n) return macros[n] and 1 or 0 end
+            function CreateMacro(n,icon,body) macros[n]=body; return 1 end
+            function EditMacro(i,n,icon,body) macros[n]=body end
+            function GetMacroBody(i) return macros.STFCorpo end
+            function GetBindingAction(k) return bindings[k] or '' end
+            function SetBindingMacro(k,n) bindings[k]='MACRO '..n end
+            function SaveBindings() end
+            function GetCurrentBindingSet() return 1 end
+            local old=GetBindingKey
+            function GetBindingKey(a) for k,v in pairs(bindings) do if v==a then return k end end; return old(a) end
+            function GetCVar(n) return cvars[n] end
+            function SetCVar(n,v) cvars[n]=v end
+            C_CVar=nil
+            SanTTosFarmDB={known={}, skinMobs={['Cave Yeti']=100}}
+            softDead=false; softExists=false
+            function UnitExists(u) if u=='softinteract' then return softExists end; if u=='target' then return guid~=nil end; return true end
+            local realDead=UnitIsDeadOrGhost
+            function UnitIsDeadOrGhost(u) if u=='softinteract' then return softDead end; return realDead(u) end
+            guid=nil
+            event('PLAYER_ENTERING_WORLD'); now=now+9; update(); now=now+1; update()
+            assert(cvars.SoftTargetInteract=='3', 'ligada na patrulha: '..tostring(cvars.SoftTargetInteract))
+            softExists=true; softDead=true; update()
+            assert(math.floor(cell(31)/65536)%2==1, 'corpo ao lado')
+            guid='Creature-0-1-2-3-2248-00000000AA'; dead=false; update()
+            assert(cvars.SoftTargetInteract=='0', 'alvo vivo desliga')
+            dead=true; update()
+            assert(cvars.SoftTargetInteract=='3', 'alvo morto não atrapalha')""")
 
     def test_player_health_goes_in_the_click_to_move_field(self):
         """27/12: vida do personagem (% + 1) nos bits 8-15 do campo do clique para mover."""
@@ -629,7 +662,7 @@ class AddonTests(unittest.TestCase):
             local real=UnitName; function UnitName(u) if u=='target' then return 'Javali' end; return real and real(u) end
             castGUID='s1'; event('UNIT_SPELLCAST_START','player','s1',8613); event('UNIT_SPELLCAST_SUCCEEDED','player','s1',8613)
             now=now+1; update()
-            assert(macros.STFCorpo=='/targetexact Javali\\n/cleartarget [nodead]\\n/run SanTTosFarm_Corpse()', tostring(macros.STFCorpo))
+            assert(macros.STFCorpo=='/cleartarget [dead]\\n/target [@softinteract,dead] softinteract\\n/targetexact [noexists] Javali\\n/cleartarget [nodead]\\n/run SanTTosFarm_Corpse()', tostring(macros.STFCorpo))
             assert(SanTTosFarmDB.skinMobs.Javali)
             local v=cell(31); assert(math.floor(v/131072)%2==1, 'pronto para procurar '..v)""")
 

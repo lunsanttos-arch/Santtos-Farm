@@ -372,11 +372,13 @@ class GrindPolicy:
         pos = self.position(nav)
         last = getattr(self, 'scan_pos', None)
         walked = None if last is None else ((pos[0]-last[0])**2+(pos[1]-last[1])**2)**.5
-        if (p is not None and self.scan_ready(p) and (walked is None or walked >= SCAN_YARDS)
+        # 31/12: corpo morto destacado pela Tecla de interação (ao lado do personagem): procura na hora.
+        near = p is not None and getattr(p, 'corpse_near', 0)
+        if (p is not None and self.scan_ready(p) and (near or walked is None or walked >= SCAN_YARDS)
                 and now >= getattr(self, 'next_scan', 0)):
             # Macro STFCorpo em modo de procura: seleciona pelo nome o corpo mais próximo de um bicho
             # já esfolado e tira a seleção se ele estiver vivo. Uma procura a cada 15 jardas andadas.
-            self.scan_pos, self.next_scan, self.scanned_at = pos, now+1.5, now
+            self.scan_pos, self.next_scan, self.scanned_at, self.scan_near = pos, now+1.5, now, bool(near)
             self.found_frames = 0
             return self.result('Procurando corpos esfoláveis por perto.', 'corpse')
         drive = self.nav.step(now, self.position(nav), nav.facing)
@@ -424,10 +426,15 @@ class GrindPolicy:
             return None
         if not (p.cap(1 | 2) and p.flag(1) and p.flag(4) and p.token) or p.flag(8 | 16):
             return None
-        if self.skipped.get(p.token, -1e9) > now-600:
+        # 31/12: corpo achado pelo nome e largado por estar longe ganha outra chance quando o
+        # personagem passa do lado dele (destaque da Tecla de interação).
+        near = getattr(self, 'scan_near', False)
+        skips = self.__dict__.setdefault('found_skips', {})
+        last = skips.get(p.token)
+        if last and last[0] > now-600 and (last[1] or not near):
             return None
         if not (p.cap(256) and p.flag(512)):
-            self.skipped[p.token] = now          # não esfolável: não insiste
+            skips[p.token] = (now, True)         # não esfolável: não insiste
             self.scanned_at = None
             return None
         self.found_frames = getattr(self, 'found_frames', 0)+1
@@ -439,7 +446,7 @@ class GrindPolicy:
         self.found_token = p.token
         self.found_from = self.position(nav)
         self.found_error, self.found_errors, self.found_moved = p.error_seq, 0, False
-        self.skipped[p.token] = now              # uma tentativa por corpo, dê certo ou não
+        skips[p.token] = (now, near)             # uma tentativa por corpo (e outra se passar do lado)
         drive = self.nav.stop()
         return self.go('ESFOLAR ACHADO', now, f'Corpo esfolável do NPC {p.npc_id} achado; indo esfolar.',
                        drive.action)
@@ -457,17 +464,18 @@ class GrindPolicy:
             return self.start_patrol(now, nav, 'Corpo achado longe demais; voltando à rota.', release=True)
         # 27/12: corpo de outro jogador que ainda tem o saque dele: o jogo recusa ("sem permissão para
         # saquear") e ninguém além dele pode esfolar. Desiste na hora, sem ficar 15 s apertando.
+        # 31/12: outras mensagens do jogo ("Not enough energy" etc.) não têm a ver com o corpo e
+        # faziam ele desistir de corpos bons; só desiste pelas que falam do corpo.
         if p.error_seq != self.found_error:
             self.found_error = p.error_seq
-            self.found_errors += 1
-            if p.error_kind in (4, 5, 6) or self.found_errors >= 2:
+            if p.error_kind in (1, 4, 5, 6):
                 self.found = None
-                why = {4: 'ainda tem o saque de quem matou', 5: 'não é esfolável',
-                       6: 'Skinning baixo demais'}.get(p.error_kind, 'o jogo recusou a interação')
+                why = {1: 'longe demais', 4: 'ainda tem o saque de quem matou', 5: 'não é esfolável',
+                       6: 'Skinning baixo demais'}[p.error_kind]
                 return self.start_patrol(now, nav, f'Corpo achado: {why}; seguindo.', release=True)
         if p.flag(64) or p.casting or p.flag(256):
             self.found_moved = True
-        if not self.found_moved and now-self.since > 6:
+        if not self.found_moved and now-self.since > 8:
             self.found = None
             return self.start_patrol(now, nav, 'Corpo achado: o personagem não chegou até ele; seguindo.', release=True)
         d = self.found.step(v, p)

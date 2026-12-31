@@ -228,7 +228,8 @@ local function pickSkinCorpse()
 end
 local function errorKind(message)
     local function equal(name) return type(_G[name]) == 'string' and message == _G[name] end
-    if equal('ERR_OUT_OF_RANGE') or equal('SPELL_FAILED_OUT_OF_RANGE') then return 1 end
+    if equal('ERR_OUT_OF_RANGE') or equal('SPELL_FAILED_OUT_OF_RANGE') or equal('ERR_LOOT_TOO_FAR')
+        or equal('ERR_USE_TOO_FAR') or equal('ERR_TOO_FAR_TO_INTERACT') then return 1 end
     if equal('SPELL_FAILED_UNIT_NOT_INFRONT') or equal('ERR_BADATTACKFACING') then return 2 end
     if equal('ERR_INV_FULL') or equal('ERR_INVENTORY_FULL') then return 3 end
     if equal('SPELL_FAILED_TARGET_NOT_LOOTED') or equal('ERR_LOOT_DIDNT_KILL') then return 4 end
@@ -1134,11 +1135,13 @@ local function corpseBody()
     -- selecionado ([noexists]); quem estiver vivo é tirado da seleção na hora.
     names = skinNames()
     if #names == 0 then return tail end
+    -- 31/12: primeiro o corpo morto que a Tecla de interação destaca ao lado do personagem (acha
+    -- mesmo quando o nome pegaria um bicho vivo antes); depois os nomes.
     local pool = math.min(#names, 8)
-    local body = ''
+    local body = '/cleartarget [dead]\n/target [@softinteract,dead] softinteract\n'
     for i = 0, pool - 1 do
         local name = names[(corpses.turn + i) % pool + 1]
-        local line = '/targetexact '..(body == '' and '' or '[noexists] ')..name..'\n/cleartarget [nodead]\n'
+        local line = '/targetexact [noexists] '..name..'\n/cleartarget [nodead]\n'
         if #body + #line + #tail > MACRO_MAX then break end
         body = body..line
     end
@@ -1199,18 +1202,44 @@ local function healthValue()
     if not health then return 0 end
     return math.floor(math.min(100, math.max(0, health*100/maxHealth))+.5)+1
 end
+-- 31/12: na patrulha (fora de combate, sem alvo vivo) a Tecla de interação fica ligada só para
+-- destacar o corpo morto que estiver ao lado; com alvo vivo ou em combate ela desliga, para o F
+-- nunca pegar um cadáver no lugar do bicho (problema de 01/12).
+local function softCorpse()
+    if not boolean(call(UnitExists, 'softinteract')) then return false end
+    return boolean(call(UnitIsDeadOrGhost, 'softinteract')) == true
+end
+local function scanReady()
+    return keyVK('MACRO '..CORPSE_MACRO) > 0 and #skinNames() > 0
+end
 local function scanValue()
-    -- bit 17: o macro STFCorpo está pronto para procurar corpos pelo nome (o bit 16 fica livre).
-    return keyVK('MACRO '..CORPSE_MACRO) > 0 and #skinNames() > 0 and 131072 or 0
+    -- bit 16: corpo morto destacado ao lado; bit 17: o STFCorpo está pronto para procurar corpos.
+    if not scanReady() then return 0 end
+    return 131072 + (softCorpse() and 65536 or 0)
 end
 local function corpseValue()
     return 256*keyVK('MACRO '..CORPSE_MACRO) + 65536*math.min(math.max(corpses.count, 0), 15)
+end
+local autoSoft = false
+local function autoSoftWanted()
+    local live = boolean(call(UnitExists, 'target')) and not boolean(call(UnitIsDeadOrGhost, 'target'))
+    return scanReady() and not live and not boolean(call(UnitAffectingCombat, 'player'))
+        and not mailOpen() and not mail.sending
 end
 local function softGuard()
     local get = (C_CVar and C_CVar.GetCVar) or GetCVar
     local value = tonumber(text(call(get, 'SoftTargetInteract')) or '0') or 0
     local now = GetTime and GetTime() or 0
-    if value > 0 and not mailOpen() then
+    if not boolean(call(InCombatLockdown)) then
+        local want = autoSoftWanted()
+        if want and value == 0 then
+            softInteract(3); autoSoft = true; value = 3
+        elseif autoSoft and not want then
+            autoSoft = false
+            if not mailOpen() then softInteract(0); value = 0 end
+        end
+    end
+    if value > 0 and not mailOpen() and not autoSoft then
         softSince = softSince or now
         if now - softSince > 15 then softInteract(0); softSince = nil end
     else
@@ -1501,8 +1530,13 @@ frame:SetScript('OnEvent', function(self, event, ...)
             -- 27/12: guarda as últimas mensagens que o app não conhece, para saber o que o jogo recusou.
             local db = database()
             db.errors = type(db.errors) == 'table' and db.errors or {}
-            table.insert(db.errors, 1, (date and date('%H:%M:%S') or '')..' '..message)
-            while #db.errors > 12 do table.remove(db.errors) end
+            -- 31/12: uma linha por mensagem diferente (o "Not enough energy" repetido apagava o resto).
+            for i = #db.errors, 1, -1 do
+                local line = db.errors[i]
+                if type(line) ~= 'string' or line:sub(10) == message then table.remove(db.errors, i) end
+            end
+            table.insert(db.errors, 1, (date and date('%H:%M:%S') or '00:00:00')..' '..message)
+            while #db.errors > 20 do table.remove(db.errors) end
         end
         if message and craft.working then print('SanTTos: a Couraria recusou: '..message) end
     elseif event:find('^UNIT_SPELLCAST') then
@@ -1667,6 +1701,6 @@ SlashCmdList.SANTTOSFARM=function(message)
     if vendorCommand(message) then return end
     if message == 'off' then frame:Hide(); return end
     if message == 'on' then frame:Show(); return end
-    print('SanTTos 0.7.35: comando não reconhecido ('..message..'). Use: /stf correio Nome Sobrenome | /stf couro | /stf diagnostico | /stf vendedor | /stf banco (com o NPC no alvo) | /stf vender, naovender, guardar, '
+    print('SanTTos 0.7.36: comando não reconhecido ('..message..'). Use: /stf correio Nome Sobrenome | /stf couro | /stf diagnostico | /stf vendedor | /stf banco (com o NPC no alvo) | /stf vender, naovender, guardar, '
         ..'naoguardar [item] | /stf lista | /stf amplo, brancos, verdes, consertar on|off | /stf on | /stf off')
 end
