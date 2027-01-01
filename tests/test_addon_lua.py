@@ -622,9 +622,12 @@ class AddonTests(unittest.TestCase):
             function UnitExists(u) if u=='softinteract' then return softExists end; if u=='target' then return guid~=nil end; return true end
             local realDead=UnitIsDeadOrGhost
             function UnitIsDeadOrGhost(u) if u=='softinteract' then return softDead end; return realDead(u) end
-            guid=nil
+            guid=nil; speed=7
+            function GetUnitSpeed(u) return speed end
             event('PLAYER_ENTERING_WORLD'); now=now+9; update(); now=now+1; update()
             assert(cvars.SoftTargetInteract=='3', 'ligada na patrulha: '..tostring(cvars.SoftTargetInteract))
+            speed=0; update(); assert(cvars.SoftTargetInteract=='0', 'parado desliga (esfolando, descansando)')
+            speed=7; update(); assert(cvars.SoftTargetInteract=='3')
             softExists=true; softDead=true; update()
             assert(math.floor(cell(31)/65536)%2==1, 'corpo ao lado')
             guid='Creature-0-1-2-3-2248-00000000AA'; dead=false; update()

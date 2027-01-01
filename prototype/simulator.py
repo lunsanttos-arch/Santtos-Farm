@@ -75,6 +75,8 @@ class SimConfig:
     mana: float = None            # addon 0.7.31: mana do Druida (0 a 1); None = não informada
     hide_health: bool = False     # a barra de vida na tela fica ilegível (brilho de combate, algo por cima)
     addon_health: bool = False    # addon 0.7.33: informa a vida do personagem na faixa
+    face_check: bool = False      # 01/01: ataque só acerta quem está na frente (senão "facing" erro 2)
+    interact_faces: bool = True   # Interagir vira para o alvo (False: tecla presa no destaque de um cadáver)
     walls: tuple = ()             # 31/12: paredes ((x1, y1), (x2, y2)): andar com W não atravessa (caverna)
     soft_corpse: bool = False     # addon 0.7.36: Tecla de interação destaca corpo morto a até ~5 m
     name_scan: bool = True        # /targetexact pelo nome acha o corpo (False: sempre acha um vivo antes)
@@ -183,6 +185,12 @@ class World:
     def mob(self, token):
         m = self.mobs.get(token)
         return None if m is None or m.despawned else m
+
+    def facing_ok(self, t):
+        if not self.cfg.face_check:
+            return True
+        bearing = math.atan2(t.pos[1]-self.pos[1], t.pos[0]-self.pos[0])
+        return abs((bearing-self.facing+math.pi) % (2*math.pi)-math.pi) <= math.pi/2
 
     @staticmethod
     def crosses(a, b, wall):
@@ -308,6 +316,9 @@ class World:
             if self.dist(self.pos, t.pos) > MELEE:
                 self.error(1)
                 return
+            if not self.facing_ok(t):
+                self.error(2)                 # "Você está de costas para o alvo"
+                return
             self.auto_attack = True
             self.aggro(t)
             self.damage(t, self.cfg.macro_damage)
@@ -355,7 +366,7 @@ class World:
         """Corpo morto que a Tecla de interação destaca (perto); ela fica ligada só na patrulha:
         fora de combate e sem alvo vivo selecionado."""
         t = self.mob(self.target)
-        if not (self.cfg.soft_corpse and self.cfg.corpse_scan) or (t and t.alive) or self.combat:
+        if not (self.cfg.soft_corpse and self.cfg.corpse_scan) or (t and t.alive) or self.combat or not self.moving:
             return None
         near = [m for m in self.pending_corpses() if self.dist(self.pos, m.pos) <= self.SOFT_RANGE]
         return min(near, key=lambda m: self.dist(self.pos, m.pos)) if near else None
@@ -471,6 +482,8 @@ class World:
             if self.moving:
                 self.facing = math.atan2(self.pos[1]-before[1], self.pos[0]-before[0]) % (2*math.pi)
             if not self.moving:
+                if self.cfg.interact_faces and f.alive:
+                    self.facing = math.atan2(f.pos[1]-self.pos[1], f.pos[0]-self.pos[0]) % (2*math.pi)
                 self.follow = 0
                 if f.friendly and f.service == 'bank':
                     self.bank_open, self.deposited = True, False
@@ -542,7 +555,8 @@ class World:
                 self.log('sold')
         # Autoataque
         t = self.mob(self.target)
-        if self.auto_attack and t is not None and t.alive and self.dist(self.pos, t.pos) <= MELEE:
+        if (self.auto_attack and t is not None and t.alive and self.dist(self.pos, t.pos) <= MELEE
+                and self.facing_ok(t)):
             self.aggro(t)
             self.damage(t, self.cfg.auto_attack_dps*dt)
         # Cura (conjuração)

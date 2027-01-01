@@ -1,3 +1,15 @@
+SanTTos Farm 0.12.6 / addon 0.7.38 - PARA DE MORRER PARA O 2o BICHO
+
+As mortes de 31/12 e 01/01 foram iguais: um 2o bicho atacou enquanto ele esfolava
+ou descansava, e o Druida ficou quase um minuto apertando o ataque de costas para
+ele ("voce esta de costas para o alvo"), sem tirar vida, ate morrer.
+- A Tecla de interacao (usada para achar corpos no chao) agora so fica ligada
+  enquanto ele anda na patrulha. Parado (esfolando, descansando) ela desliga - e
+  era ligada em combate que ela prendia o F no destaque em vez do bicho.
+- Se o jogo reclamar 2 vezes que ele esta de costas para o alvo, ele vira
+  meia-volta (e depois um quarto de volta, se precisar).
+Atualize o addon na aba Addon e de /reload no WoW.
+
 SanTTos Farm 0.12.5 - NAO FICA MAIS PRESO NA PAREDE INDO AO VENDEDOR
 
 O mapa de caminhos ligava sozinho dois caminhos gravados que passam perto um do

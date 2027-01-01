@@ -620,11 +620,34 @@ class GrindPolicy:
     def defend(self, now, reason):
         return self.engage(now, reason, defend=True)
 
+    def facing_fix(self, now, p, combat, d):
+        """01/01: morria para o 2º bicho: apertava o ataque de costas para ele ("Você está de costas
+        para o alvo") por quase um minuto, sem dano, até a vida acabar. Com erro de direção repetido,
+        vira meia-volta (e depois um quarto de volta, se ainda não acertou)."""
+        seq = p.error_seq
+        last = getattr(self, 'face_seq', None)
+        self.face_seq = seq
+        if last is None or seq == last or p.error_kind != 2 or not combat:
+            return None
+        hits = [t for t in getattr(self, 'face_errors', []) if now-t < 4.0]+[now]
+        self.face_errors = hits
+        if len(hits) < 2 or now-getattr(self, 'face_turned', -1e9) < 2.5:
+            return None
+        self.face_turned, self.face_errors = now, []
+        self.face_turns = getattr(self, 'face_turns', 0)+1
+        half = self.face_turns % 2 == 1
+        action = 'turn_left:1.00' if half else 'turn_left:0.50'
+        return Decision(self.phase, 'De costas para o bicho (o jogo recusou o ataque); virando '
+                        + ('meia-volta.' if half else 'um quarto de volta.'), action)
+
     def engage_step(self, now, v, p, nav, combat):
         eng = self.engagement
         if p.flag(64) and now-self.engaged_at < .6 and not combat:
             return self.result('Aguardando parar antes de lutar.')
         d = eng.step(v, p)
+        turn = self.facing_fix(now, p, combat, d)
+        if turn:
+            return turn
         searching = eng.phase in ('INIT', 'BUSCA', 'AVALIAR') and combat
         if searching and not (p.flag(1) and p.flag(2)) and d.action in (None, 'next'):
             # O Tab só alcança quem está à frente: vira 90° de tempos em tempos.

@@ -1261,9 +1261,17 @@ local function corpseValue()
     return 256*keyVK('MACRO '..CORPSE_MACRO) + 65536*math.min(math.max(corpses.count, 0), 15)
 end
 local autoSoft = false
+-- 01/01: só enquanto anda na patrulha. Parado (esfolando, saqueando, descansando) é quando outro
+-- bicho costuma atacar, e em combate o jogo não deixa desligar: a tecla ficava presa no destaque e o
+-- Druida apanhava de costas para o 2º bicho até morrer.
+local function walking()
+    local speed = number(call(GetUnitSpeed, 'player'))
+    if speed ~= nil then return speed > 0 end
+    return boolean(call(IsPlayerMoving)) == true
+end
 local function autoSoftWanted()
     local live = boolean(call(UnitExists, 'target')) and not boolean(call(UnitIsDeadOrGhost, 'target'))
-    return scanReady() and not live and not boolean(call(UnitAffectingCombat, 'player'))
+    return scanReady() and walking() and not live and not boolean(call(UnitAffectingCombat, 'player'))
         and not mailOpen() and not mail.sending
 end
 local function softGuard()
@@ -1743,6 +1751,6 @@ SlashCmdList.SANTTOSFARM=function(message)
     if vendorCommand(message) then return end
     if message == 'off' then frame:Hide(); return end
     if message == 'on' then frame:Show(); return end
-    print('SanTTos 0.7.37: comando não reconhecido ('..message..'). Use: /stf correio Nome Sobrenome | /stf couro | /stf diagnostico | /stf vendedor | /stf banco (com o NPC no alvo) | /stf vender, naovender, guardar, '
+    print('SanTTos 0.7.38: comando não reconhecido ('..message..'). Use: /stf correio Nome Sobrenome | /stf couro | /stf diagnostico | /stf vendedor | /stf banco (com o NPC no alvo) | /stf vender, naovender, guardar, '
         ..'naoguardar [item] | /stf lista | /stf amplo, brancos, verdes, consertar on|off | /stf on | /stf off')
 end
