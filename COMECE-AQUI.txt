@@ -1,3 +1,12 @@
+SanTTos Farm 0.12.5 - NAO FICA MAIS PRESO NA PAREDE INDO AO VENDEDOR
+
+O mapa de caminhos ligava sozinho dois caminhos gravados que passam perto um do
+outro - mesmo com parede no meio - e ele ficava minutos pulando de ponto em ponto
+do outro lado da parede. Agora, quando prende num trecho, ele marca esse trecho
+como bloqueado, volta ao ultimo ponto onde ja passou e vai por outro caminho
+gravado. Se sair da rota para lutar antes de ir ao vendedor, primeiro volta pela
+trilha ate a rota. (Os trechos bloqueados valem ate fechar o app.)
+
 SanTTos Farm 0.12.4 - PROCURA CORPOS MAIS VEZES
 
 A procura de corpos no chao agora acontece a cada 8 jardas andadas na patrulha

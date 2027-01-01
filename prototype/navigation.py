@@ -335,6 +335,7 @@ class PathNetwork:
 
     def __init__(self, route, point=lambda p: p):
         self.nodes, self.adj = [], {}
+        self.blocked = set()                 # 31/12: trechos onde ele ficou preso (parede no meio)
         wps = [self._node(point(q)) for q in route.waypoints]
         self._line(wps, closed=route.loop)
         safe = None
@@ -348,10 +349,12 @@ class PathNetwork:
                 continue
             ids = [self._node(point(q)) for q in (getattr(route, kind+'_path', None) or [])]+[self._node(point(spot))]
             self._line(([safe] if safe is not None else [])+ids)
+        self.joins = set()                   # ligações automáticas entre caminhos que passam perto
         for i in range(len(self.nodes)):
             for j in range(i+1, len(self.nodes)):
                 if j not in self.adj[i] and distance(self.nodes[i], self.nodes[j]) <= JOIN:
                     self._edge(i, j)
+                    self.joins.add(frozenset((i, j)))
 
     def _node(self, p):
         self.nodes.append((float(p[0]), float(p[1])))
@@ -373,12 +376,47 @@ class PathNetwork:
     def nearest(self, p):
         return min(range(len(self.nodes)), key=lambda i: distance(self.nodes[i], p))
 
-    def plan(self, start, goal):
-        """Pontos até goal andando só pelos caminhos conhecidos (Dijkstra)."""
+    def node_at(self, p, tol=1.0):
+        if not self.nodes:
+            return None
+        i = self.nearest(p)
+        return i if distance(self.nodes[i], p) <= tol else None
+
+    def block(self, p, q):
+        """Marca o trecho p→q como impossível (ficou preso nele). True se era um trecho do mapa."""
+        a, b = self.node_at(p), self.node_at(q)
+        if a is None or b is None or a == b or b not in self.adj[a]:
+            return False
+        key = frozenset((a, b))
+        if key in self.blocked:
+            return False
+        self.blocked.add(key)
+        self.guessed = set()
+        if key in self.joins:
+            # Dois caminhos que correm lado a lado com parede no meio: as outras ligações automáticas
+            # ali perto quase sempre atravessam a mesma parede. Bloqueia junto (desfaz se faltar caminho).
+            ends = (self.nodes[a], self.nodes[b])
+            for other in self.joins-self.blocked:
+                i, j = tuple(other)
+                if min(distance(self.nodes[i], e) for e in ends) <= self.NEAR_WALL:
+                    self.guessed.add(other)
+            self.blocked |= self.guessed
+        return True
+
+    NEAR_WALL = 25.0
+
+    def unguess(self):
+        """Desfaz os bloqueios por tabela (ficou sem caminho); mantém só o trecho onde prendeu."""
+        self.blocked -= getattr(self, 'guessed', set())
+        self.guessed = set()
+
+    def plan(self, start, goal, from_node=None):
+        """Pontos até goal andando só pelos caminhos conhecidos (Dijkstra), sem os trechos bloqueados.
+        Com from_node, sai desse ponto do mapa (ele sabe chegar lá) em vez do mais perto de start."""
         import heapq
         if not self.nodes:
             return [goal]
-        a, b = self.nearest(start), self.nearest(goal)
+        a, b = (self.nearest(start) if from_node is None else from_node), self.nearest(goal)
         best, prev, todo = {a: 0.0}, {}, [(0.0, a)]
         while todo:
             d, i = heapq.heappop(todo)
@@ -387,6 +425,8 @@ class PathNetwork:
             if d > best.get(i, 1e18):
                 continue
             for j, w in self.adj[i].items():
+                if frozenset((i, j)) in self.blocked:
+                    continue
                 if d+w < best.get(j, 1e18):
                     best[j], prev[j] = d+w, i
                     heapq.heappush(todo, (d+w, j))
@@ -398,7 +438,7 @@ class PathNetwork:
             path.append(i)
         pts = [self.nodes[i] for i in reversed(path)]
         # Já depois do primeiro ponto (no meio do trecho)? Segue direto para o seguinte.
-        if len(pts) > 1 and distance(start, pts[1]) < distance(pts[0], pts[1]):
+        if from_node is None and len(pts) > 1 and distance(start, pts[1]) < distance(pts[0], pts[1]):
             pts.pop(0)
         if distance(pts[-1], goal) > 0.5:
             pts.append(tuple(goal))

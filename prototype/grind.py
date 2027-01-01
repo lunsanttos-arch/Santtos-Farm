@@ -755,7 +755,14 @@ class GrindPolicy:
         point, path = self.route.service(kind)
         if start is not None:
             # 27/12: só pelos caminhos gravados (antes: reto até o ponto seguro se estivesse a menos de 100 m).
-            self.trip = self.network().plan(start, self.point(point))
+            # 31/12: fora da rota (depois de uma luta), primeiro volta pela trilha até onde saiu dela.
+            back, _ = self.way_back(start)
+            self.trail, self.trail_anchor, self.return_left = [], None, []
+            if back:
+                self.trip = back+self.network().plan(back[-1], self.point(point))
+            else:
+                self.trip = self.network().plan(start, self.point(point))
+            self.trip_start = tuple(start)
         else:
             self.trip = prefix+[self.point(q) for q in path]+[self.point(point)]
         self.nav.keep_moving = False
@@ -767,9 +774,15 @@ class GrindPolicy:
             return self.defend(now, 'Atacado no caminho; defendendo.')
         going = self.phase != 'VOLTAR PARA A ROTA'
         label = f'Indo ao {SERVICES[self.queue[0]]["name"]}: ' if going else 'Voltando para a rota: '
+        if getattr(self, '_trip_id', None) != id(self.trip):     # viagem nova
+            self._trip_id, self.reroutes = id(self.trip), 0
+            self.trip_prev = getattr(self, 'trip_start', None)
+            self.trip_start = None
         drive = self.nav.step(now, self.position(nav), nav.facing)
+        if drive.status == 'stuck' and self.reroute(now):
+            return self.result(label+'Preso neste trecho; indo por outro caminho gravado.', drive.action)
         if drive.status in ('arrived', 'stuck'):
-            self.trip.pop(0)
+            self.trip_prev = self.trip.pop(0)
             if not self.trip:
                 if going and self.queue[0] == 'mail':
                     self.sell = {'kind': 'mail', 'stage': 'clear', 'at': now, 'tries': 0, 'pressed': None,
@@ -786,6 +799,30 @@ class GrindPolicy:
                 return self.result(label+drive.reason, drive.action)
             drive = self.nav.step(now, self.position(nav), nav.facing)
         return self.result(label+drive.reason, drive.action)
+
+    MAX_REROUTES = 15
+
+    def reroute(self, now):
+        """31/12: ficou um tempão preso numa parede indo ao vendedor: o mapa ligava dois caminhos que
+        passam perto um do outro, mas com parede no meio, e ele pulava de ponto em ponto do outro lado.
+        Agora o trecho onde prendeu fica bloqueado e ele refaz o caminho a partir do último ponto
+        aonde chegou (por onde ele já passou)."""
+        prev = getattr(self, 'trip_prev', None)
+        if prev is None or not self.trip or self.reroutes >= self.MAX_REROUTES:
+            return False
+        net = self.network()
+        if not net.block(prev, self.trip[0]):
+            return False
+        new = net.plan(prev, self.trip[-1], from_node=net.node_at(prev))
+        if len(new) < 2:
+            net.unguess()
+            new = net.plan(prev, self.trip[-1], from_node=net.node_at(prev))
+        if len(new) < 2:
+            return False                     # sem outro caminho: segue como antes (pula o ponto)
+        self.trip, self.reroutes = new, self.reroutes+1
+        self._trip_id = id(self.trip)
+        self.nav.set_goal(self.trip[0], now)
+        return True
 
     def craft_ready(self, nav):
         return (self.s.use_craft and nav.cap(ns.CRAFT) and nav.craft_vk
